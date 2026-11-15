@@ -1,4 +1,48 @@
-greeting: "Hello! Good to hear from you."
-status_check: "I'm running fine, thanks for checking."
-farewell: "Talk soon."
-fallback: "I'm not sure how to answer that yet."
+# English scripts.
+#
+# responses: what Aegis says. A value is either a string or a map of
+#   variants: "known" (named speaker, {name} available), "guest" (unknown
+#   speaker), and "default". Placeholders in {braces} are filled by the
+#   planner; a variant whose placeholders can't be filled is skipped.
+# patterns: whole-utterance phrases that trigger an intent (case and
+#   punctuation are ignored, and so is addressing Aegis by name).
+
+responses:
+  # -- conversational intents (scripted even when a cloud model is available)
+  greeting:
+    known: "Hello {name}! Good to hear from you."
+    guest: "Hello! I don't think we've met yet. What should I call you?"
+    default: "Hello! Good to hear from you."
+  status_check: "I'm running fine, thanks for checking."
+  farewell:
+    known: "Talk soon, {name}."
+    default: "Talk soon."
+  thanks: "You're welcome."
+
+  # -- identity flow (used when no model is available)
+  confirm_name: "Just to check, should I remember you as {name}?"
+  name_confirmed: "Got it, {name}. I'll remember you."
+  name_rejected: "Okay, I won't use that name. What should I call you?"
+  name_protected: "The profile \"{name}\" is protected. Please verify in the Aegis app to use it."
+
+  # -- confirmation workflow for actions that need approval
+  action_done: "Done: {action}."
+  action_failed: "I couldn't {action}: {error}"
+  action_cancelled: "Okay, I won't {action}."
+  action_expired: "That request to {action} expired, so I didn't do it. Ask again if you still want it."
+  action_denied: "I can't {action} for you: {error}"
+
+  # -- offline fallback
+  offline_unconfigured: "No AI model is configured right now (download a local model or set GEMINI_API_KEY), so I can only handle simple things like greetings and confirmations."
+  offline_unavailable: "I can't reach my language model right now, so I can only handle simple things like greetings and confirmations. Please try again in a moment."
+
+patterns:
+  greeting: [hi, hello, hey, hii, hey there, hi there, hello there, yo, greetings,
+             good morning, good afternoon, good evening, howdy]
+  status_check: [how are you, how are you doing, how are you today, how's it going,
+                 hows it going, how are things, are you okay, are you ok, you okay,
+                 how do you do, how have you been]
+  farewell: [bye, goodbye, bye bye, good bye, see you, see you later, see ya, cya,
+             good night, talk later, talk to you later, later, catch you later]
+  thanks: [thanks, thank you, thank you so much, thanks a lot, many thanks, thx, ty,
+           thanks so much]

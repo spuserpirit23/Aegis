@@ -1,0 +1,55 @@
+# Aegis plugins. Every plugin ships DISABLED: turn one on with `enabled: true`.
+# Secrets never go here — put them in .env under the names each plugin lists.
+#
+#   AEGIS_PLUGINS=0          turn the whole plugin system off
+#   AEGIS_PLUGINS_CONFIG=... use another file instead of this one
+#   AEGIS_PLUGINS_DIR=...    also load your own plugins (*.py defining PLUGIN_CLASS)
+#
+# Per plugin:
+#   settings:   plugin options (see the plugin's config_defaults)
+#   overrides:  per skill, may only TIGHTEN the plugin's own policy:
+#                 <skill>: {min_status: verified, requires_confirmation: true}
+
+enabled: true
+# true = deny the "network" capability: network plugins don't start.
+offline: false
+# Capabilities no plugin may use, e.g. [actuator.motion, messaging.send].
+denied_capabilities: []
+# Consecutive failures before a plugin is paused, and for how long.
+max_failures: 3
+cooldown_s: 300
+
+plugins:
+  web_search:
+    enabled: false
+    settings:
+      provider: duckduckgo        # duckduckgo (instant answers, no key) | searxng
+      searxng_url: ""             # e.g. http://localhost:8888 for a self-hosted SearXNG
+      max_results: 3
+
+  spotify:
+    enabled: false                # needs SPOTIFY_CLIENT_ID, SPOTIFY_CLIENT_SECRET, SPOTIFY_REFRESH_TOKEN
+
+  calendar:
+    enabled: false
+    settings:
+      source: ""                  # path to a local .ics file, or an https:// iCal URL
+      writable: false             # allow calendar_add_event (local files only)
+
+  discord:
+    enabled: false                # needs DISCORD_WEBHOOK_URL
+
+  smart_home:
+    enabled: false                # Home Assistant; needs HOME_ASSISTANT_TOKEN
+    settings:
+      base_url: http://homeassistant.local:8123
+      allowed_entities: []        # e.g. [light.living_room, switch.desk_fan]; empty = control nothing
+      confirm_control: true
+
+  robot:
+    enabled: false
+    settings:
+      driver: simulated           # simulated | serial
+      serial_port: ""             # e.g. /dev/ttyUSB0 (needs pyserial)
+      max_distance_cm: 100
+      confirm_motion: true

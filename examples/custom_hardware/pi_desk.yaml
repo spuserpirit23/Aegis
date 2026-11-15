@@ -1,0 +1,19 @@
+# Example embodiment with a custom device: a desk computer (e.g. a Raspberry Pi)
+# that knows its own CPU temperature.
+#
+#   AEGIS_PLUGINS_DIR=examples/custom_hardware/plugins \
+#   aegis start -e examples/custom_hardware/pi_desk.yaml
+name: pi_desk
+ui: cli
+voice:
+  input: none
+  output: console
+sensors:
+  cpu:
+    type: "cpu_temperature.py:CpuTemperatureSensor"   # resolved next to this file
+plugins:
+  desk_sensors:
+    enabled: true
+self_description: >
+  A desk computer without a body. It cannot move, but it can read its own CPU
+  temperature sensor when the computer provides one.

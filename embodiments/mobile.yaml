@@ -1,0 +1,20 @@
+# Mobile Assistant: the phone opens the built-in web client (the /ui/ link
+# printed at start-up) through your tunnel, or a phone app is the UI and
+# does its own speech (the
+# phone's recognizer and voice); Aegis exchanges text with it over the bridge.
+# The bridge stays on loopback (127.0.0.1). Reaching it from a phone needs a
+# tunnel you set up yourself (e.g. adb reverse or an SSH tunnel); Aegis never
+# opens the bridge to the network on its own.
+name: mobile
+ui: bridge
+voice:
+  input: none
+  output: none
+actuators: {}
+sensors: {}
+self_description: >
+  A mobile assistant: it talks with the user through a phone app, which
+  handles listening and speaking. It has no body, cannot move and has no
+  sensors of its own.
+settings:
+  launch_godot: false

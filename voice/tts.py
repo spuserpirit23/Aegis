@@ -42,13 +42,59 @@ def _create_engine():
         return None
 
 
-def speak(text: str):
+# Substrings that identify an installed SAPI5 voice for a language, matched
+# against the voice's id, name and language tags (case-insensitive).
+_VOICE_HINTS = {
+    "en": ("english", "en-us", "en-gb", "en-in", "en_us", "en_gb", "en_in"),
+    "hi": ("hindi", "hi-in", "hi_in", "kalpana", "hemant"),
+}
+
+
+def _voice_text(voice) -> str:
+    parts = [str(getattr(voice, "id", "") or ""), str(getattr(voice, "name", "") or "")]
+    for lang in getattr(voice, "languages", None) or []:
+        parts.append(lang.decode("utf-8", "ignore") if isinstance(lang, bytes) else str(lang))
+    return " ".join(parts).lower()
+
+
+def select_voice(engine, language: str | None) -> bool:
+    """Switch ``engine`` to an installed voice for ``language``.
+
+    Returns False only when a non-English language has no voice: an English
+    voice reading Devanagari says nothing useful. English keeps the system
+    default voice if no explicitly English voice is found."""
+    if not language:
+        return True
+    language = language.lower()
+    hints = _VOICE_HINTS.get(language, (f"{language}-", f"{language}_"))
+    try:
+        voices = list(engine.getProperty("voices") or [])
+    except Exception:
+        voices = []
+    for voice in voices:
+        if any(hint in _voice_text(voice) for hint in hints):
+            engine.setProperty("voice", voice.id)
+            return True
+    return language == "en"
+
+
+def speak(text: str, language: str | None = None):
     if not text:
         return
 
     engine = _create_engine()
     if engine is None:
         print(f"assistant: {text}")
+        return
+
+    if not select_voice(engine, language):
+        print(f"assistant: {text}")
+        _record("NO_VOICE", f"no installed speech voice for language '{language}'; "
+                            f"install the Windows speech pack for it")
+        try:
+            engine.stop()
+        except Exception:
+            pass
         return
 
     try:

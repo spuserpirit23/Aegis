@@ -16,6 +16,11 @@ _LEGACY_BUCKET = "_legacy"
 # so nothing said by a guest may become a durable fact about "the user".
 GUEST_KEY = "guest"
 
+# memory.json format version. Older files (no field = 0) are migrated by
+# _normalize(); a file from a NEWER Aegis is read but never written, so a
+# downgrade can't silently drop data it doesn't understand.
+SCHEMA_VERSION = 1
+
 # Internal bookkeeping that used to be stored inside ``facts``. Facts are what
 # Aegis *knows about a person* and are shown to the model and the UI; these
 # keys are runtime plumbing and live in the bucket's ``state`` dict instead.
@@ -33,6 +38,9 @@ _EXPLICIT_NAME_PATTERNS = [
     re.compile(rf"\bmy name's\s+{_NAME_TOKEN}\b", re.IGNORECASE),
     re.compile(rf"\bcall me\s+{_NAME_TOKEN}\b", re.IGNORECASE),
     re.compile(rf"\bi go by\s+{_NAME_TOKEN}\b", re.IGNORECASE),
+    # Hindi: "mera naam Sam hai" / "मेरा नाम सैम है" (a Latin name works too).
+    re.compile(rf"\bmera naam\s+{_NAME_TOKEN}\b", re.IGNORECASE),
+    re.compile(r"मेरा नाम\s+([ऀ-ॿ]{2,30}|[A-Za-z][A-Za-z\-']{1,30})(?=$|[\s,.!?।])"),
 ]
 _GREETING = r"(?:(?:hi|hey|hello|hii|hye|yo|ok|okay|so)[\s,!.]+)*"
 _INTRODUCTION_PATTERNS = [
@@ -48,11 +56,18 @@ _NAME_STOPWORDS = {
     "great", "well", "alright", "going", "testing", "home", "ready",
     "glad", "excited", "angry", "upset", "the", "a", "an", "your", "you",
     "me", "it", "that", "this", "what", "who", "aegis",
+    # Hindi: "mera naam kya hai" asks for the name, it doesn't give one.
+    "kya", "hai", "क्या", "है", "याद",
 }
 
 _YES = re.compile(r"^\s*(yes|yeah|yep|yup|ya|haan|han|correct|right|exactly|"
                   r"that'?s (?:me|right|correct)|sure|confirmed?|affirmative)\b", re.IGNORECASE)
 _NO = re.compile(r"^\s*(no|nope|nah|nahi|wrong|incorrect|not really|that'?s not)\b", re.IGNORECASE)
+# Devanagari answers. Vowel signs aren't \w, so \b can't delimit these
+# words; require a separator or the end of the text instead.
+_END = r"(?=$|[\s,.!?।])"
+_YES_HI = re.compile(r"^\s*(हाँ|हां|जी हाँ|जी हां|जी|ठीक है|सही|बिल्कुल)" + _END)
+_NO_HI = re.compile(r"^\s*(नहीं|नही|ना|मत|गलत|ग़लत|जी नहीं)" + _END)
 
 
 def _clean_candidate(raw: str) -> str | None:
@@ -63,11 +78,7 @@ def _clean_candidate(raw: str) -> str | None:
 
 
 def extract_name(text: str) -> str | None:
-    """Return a *candidate* name from an explicit self-introduction, or None.
 
-    This is not identity verification and not even a commitment: the planner
-    asks the speaker to confirm before any user bucket is created or switched.
-    """
     for pattern in _EXPLICIT_NAME_PATTERNS + _INTRODUCTION_PATTERNS:
         match = pattern.search(text)
         if match:
@@ -79,9 +90,9 @@ def extract_name(text: str) -> str | None:
 
 def parse_confirmation(text: str) -> bool | None:
     """True for an affirmative reply, False for a negative one, else None."""
-    if _NO.search(text):
+    if _NO.search(text) or _NO_HI.search(text):
         return False
-    if _YES.search(text):
+    if _YES.search(text) or _YES_HI.search(text):
         return True
     return None
 
@@ -190,6 +201,14 @@ class UserMemory:
         self.store.save()
         return True
 
+    def forget_fact(self, key: str) -> bool:
+        """Delete a durable fact. Returns False if there was nothing to delete."""
+        if self.is_guest or key.startswith("_") or key not in self._bucket["facts"]:
+            return False
+        del self._bucket["facts"][key]
+        self.store.save()
+        return True
+
     def get_state(self, key: str, default=None):
         return self.state.get(key, default)
 
@@ -227,6 +246,7 @@ class Memory:
         )
         self.max_turns = max_turns
         self.data = {"users": {}, "last_user": None}
+        self.read_only = False      # True when the file comes from a newer Aegis
         self._load()
 
     def _load(self):
@@ -239,6 +259,12 @@ class Memory:
             return
         if not isinstance(raw, dict):
             return
+
+        found = raw.get("schema_version", 0)
+        if isinstance(found, int) and found > SCHEMA_VERSION:
+            self.read_only = True
+            print(f"[memory] {self.path.name} was written by a newer Aegis (schema {found}, "
+                  f"this version understands {SCHEMA_VERSION}); using it read-only.")
 
         if "users" in raw:
             self.data = raw
@@ -255,7 +281,7 @@ class Memory:
                 },
                 "last_user": _LEGACY_BUCKET,
             }
-        if self._normalize():
+        if self._normalize() or found != SCHEMA_VERSION:
             self.save()
 
     def _normalize(self) -> bool:
@@ -291,8 +317,11 @@ class Memory:
         return changed
 
     def save(self):
+        if self.read_only:
+            return
         last_user = self.data.get("last_user")
         persisted = {
+            "schema_version": SCHEMA_VERSION,
             "users": {k: v for k, v in self.data["users"].items() if k != GUEST_KEY},
             "last_user": None if last_user == GUEST_KEY else last_user,
         }
@@ -363,9 +392,13 @@ def repair(path: str, drop: list[str], dry_run: bool = False) -> dict:
     before = json.loads(target.read_text(encoding="utf-8"))
     if "users" not in before:
         raise SystemExit("refusing to repair: file uses the pre-multi-user schema")
+    found = before.get("schema_version", 0)
+    if isinstance(found, int) and found > SCHEMA_VERSION:
+        raise SystemExit(f"refusing to repair: file was written by a newer Aegis (schema {found}, "
+                         f"this version understands {SCHEMA_VERSION})")
 
     mem = Memory.__new__(Memory)
-    mem.path, mem.max_turns = target, 20
+    mem.path, mem.max_turns, mem.read_only = target, 20, False
     mem.data = json.loads(json.dumps(before))
     mem.data.setdefault("last_user", None)
     report = {"file": str(target), "dropped": [], "missing": [], "backup": None,

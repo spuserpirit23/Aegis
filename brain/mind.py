@@ -29,7 +29,11 @@ class Mind:
         self.loaded = True
         return self
 
-    def as_prompt(self, trust: str = "medium", emotion: str = "neutral") -> str:
+    def as_prompt(self, trust: str = "medium", emotion: str = "neutral",
+                  embodiment: str | None = None) -> str:
+        """``embodiment``: the running body's self-description (hal profile).
+        It replaces identity.yaml's status, so a rover doesn't deny having
+        wheels and a desktop never claims them."""
         if not self.loaded:
             self.load()
 
@@ -39,7 +43,7 @@ class Mind:
             emotion = "neutral"
 
         parts = [
-            self._render_identity(),
+            self._render_identity(embodiment),
             self._render_personality(),
             self._render_communication(trust),
             self._render_values(),
@@ -47,12 +51,48 @@ class Mind:
         ]
         return "\n\n".join(p for p in parts if p)
 
+    def as_compact_prompt(self, trust: str = "medium", emotion: str = "neutral",
+                          embodiment: str | None = None) -> str:
+        """The same identity, personality, values and state as as_prompt(),
+        condensed for small local models, where every prompt token costs
+        latency on a Raspberry Pi. Built from the same YAML, never a copy."""
+        if not self.loaded:
+            self.load()
+        if trust not in _VALID_TRUST_LEVELS:
+            trust = "medium"
+        if emotion not in _VALID_EMOTIONS:
+            emotion = "neutral"
+
+        lines = []
+        ident = self.sections.get("identity") or {}
+        builder = ident.get("builder", {})
+        lines.append(f"You are {ident.get('name', 'Aegis')}, {ident.get('role', 'an assistant')}. "
+                     f"Your builder is {builder.get('name', '')} ({builder.get('nickname', '')}).")
+        embodiment = embodiment or (ident.get("status") or {}).get("embodiment")
+        if embodiment:
+            lines.append(f"Embodiment: {embodiment}. Never claim abilities you don't have.")
+        traits = (self.sections.get("personality") or {}).get("traits", {})
+        names = [n for n, spec in traits.items() if isinstance(spec, dict)]
+        if names:
+            lines.append("Personality: " + ", ".join(names) + ".")
+        comm = self.sections.get("communication") or {}
+        style = "; ".join(comm.get("style", [])[:2])
+        lines.append(f"Style: {comm.get('tone', 'natural')}. {style}.".strip())
+        trust_tone = ((comm.get("by_trust") or {}).get(trust) or {}).get("tone")
+        if trust_tone and trust != "medium":
+            lines.append(f"With this speaker: {trust_tone}.")
+        principles = (self.sections.get("values") or {}).get("principles", [])
+        if principles:
+            lines.append("Values: " + " ".join(p.split(" — ")[0].rstrip(".") + "." for p in principles[:3]))
+        lines.append(f"Current mood: {emotion}. Express it through tone; never name it.")
+        return "\n".join(lines)
+
     # -- section renderers -------------------------------------------
     # Each turns structured YAML into readable prompt text. Deliberately
     # simple string formatting, not a templating engine — easy to read,
     # easy to diff when someone edits a YAML file.
 
-    def _render_identity(self) -> str:
+    def _render_identity(self, embodiment: str | None = None) -> str:
         d = self.sections.get("identity")
         if not d:
             return ""
@@ -62,9 +102,13 @@ class Mind:
         lines = [
             f"You are {d.get('name', 'Aegis')}, {d.get('role', '')}.",
             f"Your builder is {builder.get('name', '')}, who goes by {builder.get('nickname', '')}.",
-            f"Current embodiment: {status.get('embodiment', 'unknown')}.",
+            f"Current embodiment: {(embodiment or status.get('embodiment', 'unknown')).strip().rstrip('.')}.",
         ]
-        if status.get("note"):
+        if embodiment:
+            # The profile's description is authoritative; the YAML note
+            # ("physical integration is a future phase") would contradict it.
+            lines.append("Only claim the abilities this embodiment description gives you.")
+        elif status.get("note"):
             lines.append(status["note"].strip())
         if traits:
             lines.append("Traits: " + ", ".join(traits) + ".")

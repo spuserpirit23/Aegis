@@ -1,0 +1,13 @@
+# Simulated rover demo. Run from the project root:
+#   aegis start -e rover --script examples/rover_demo/commands.txt
+# Motion needs a GEMINI_API_KEY (only the cloud model calls tools) and a
+# claimed identity (robot_move/robot_turn are not open to guests), hence the
+# introduction first. Without a key Aegis still answers, but cannot move.
+my name is Sam
+yes
+what kind of body do you have?
+drive forward one and a half metres
+what is in front of you?
+turn right 90 degrees and drive forward 50 cm
+how much battery do you have left?
+stop

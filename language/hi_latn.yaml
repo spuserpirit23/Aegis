@@ -1,0 +1,28 @@
+# Romanized Hindi (Hinglish) scripts, used when the user writes Hindi in
+# Latin letters. Same keys as hi.yaml; any key missing here falls back to
+# the Devanagari reply in hi.yaml. Patterns live in hi.yaml.
+
+responses:
+  greeting:
+    known: "Namaste {name}! Aapse baat karke accha laga."
+    guest: "Namaste! Lagta hai hum pehli baar mil rahe hain. Main aapko kis naam se bulaun?"
+    default: "Namaste! Aapse baat karke accha laga."
+  status_check: "Main theek hoon, poochne ke liye thanks."
+  farewell:
+    known: "Phir milte hain, {name}."
+    default: "Phir milte hain."
+  thanks: "Aapka swagat hai."
+
+  confirm_name: "Bas confirm karne ke liye, kya main aapko {name} ke naam se yaad rakhun?"
+  name_confirmed: "Theek hai, {name}. Main aapko yaad rakhunga."
+  name_rejected: "Theek hai, main woh naam use nahi karunga. Main aapko kis naam se bulaun?"
+  name_protected: "\"{name}\" profile protected hai. Use karne ke liye please Aegis app mein verify karein."
+
+  action_done: "Ho gaya: {action}."
+  action_failed: "Main yeh nahi kar paaya ({action}): {error}"
+  action_cancelled: "Theek hai, main yeh nahi karunga: {action}."
+  action_expired: "Yeh request ({action}) expire ho gayi, isliye maine ise nahi kiya. Abhi bhi chahiye toh phir se bolo."
+  action_denied: "Main aapke liye yeh nahi kar sakta ({action}): {error}"
+
+  offline_unconfigured: "Abhi koi AI model set nahi hai (local model download karein ya GEMINI_API_KEY set karein), isliye main sirf greeting aur confirmation jaisi simple cheezein handle kar sakta hoon."
+  offline_unavailable: "Main abhi apne language model tak nahi pahunch pa raha hoon, isliye sirf greeting aur confirmation jaisi simple cheezein handle kar sakta hoon. Thodi der baad try karein."

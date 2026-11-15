@@ -6,6 +6,12 @@ skill's minimum tier is checked every time it runs.
 
 Tiers come from brain/identity.py: guest < claimed < verified.
 Unknown skills are denied. Unknown statuses are treated as guest.
+
+Some allowed skills also need the speaker's explicit approval before each
+run (SKILL_REQUIRES_CONFIRMATION). check_permission() reports that as
+``allowed=True, requires_confirmation=True``; the caller must hold the
+action as pending (brain/actions.py) and only run it once the speaker says
+yes, re-checking with ``confirmed=True`` at that point.
 """
 from __future__ import annotations
 
@@ -28,7 +34,12 @@ class Permission:
 SKILL_MIN_STATUS: dict[str, AuthStatus] = {
     "get_weather": AuthStatus.GUEST,
     "remember_fact": AuthStatus.GUEST,
+    "forget_fact": AuthStatus.CLAIMED,
 }
+
+# Skills that never run on the model's say-so alone: destructive or
+# outward-facing actions wait for the speaker to approve them.
+SKILL_REQUIRES_CONFIRMATION: frozenset[str] = frozenset({"forget_fact"})
 
 # Non-skill capabilities, by minimum tier.
 CAPABILITY_MIN_STATUS: dict[str, AuthStatus] = {
@@ -72,14 +83,39 @@ def can(auth_status, capability: str) -> bool:
     return need is not None and _status(auth_status).rank >= need.rank
 
 
-def check_permission(skill_name: str, auth_status=AuthStatus.GUEST) -> Permission:
+_BUILTIN_SKILLS = frozenset(SKILL_MIN_STATUS)
+# Plugin skills (plugins/registry.py) register here while their plugin runs.
+_REGISTERED_CONFIRMATION: set[str] = set()
+
+
+def register_skill(name: str, min_status, requires_confirmation: bool = False) -> None:
+    """Add a plugin skill's policy. Built-in skills can't be redefined."""
+    if name in _BUILTIN_SKILLS:
+        raise ValueError(f"'{name}' is a built-in skill; its policy can't be replaced")
+    SKILL_MIN_STATUS[name] = _status(min_status)
+    if requires_confirmation:
+        _REGISTERED_CONFIRMATION.add(name)
+    else:
+        _REGISTERED_CONFIRMATION.discard(name)
+
+
+def unregister_skill(name: str) -> None:
+    """Remove a plugin skill's policy (no-op for unknown or built-in names)."""
+    if name in _BUILTIN_SKILLS:
+        return
+    SKILL_MIN_STATUS.pop(name, None)
+    _REGISTERED_CONFIRMATION.discard(name)
+
+
+def requires_confirmation(skill_name: str) -> bool:
+    return skill_name in SKILL_REQUIRES_CONFIRMATION or skill_name in _REGISTERED_CONFIRMATION
+
+
+def check_permission(skill_name: str, auth_status=AuthStatus.GUEST,
+                     confirmed: bool = False) -> Permission:
     need = SKILL_MIN_STATUS.get(skill_name)
     if need is None:
-        return Permission(
-            False,
-            f"Skill '{skill_name}' is not enabled yet.",
-            requires_confirmation=True,
-        )
+        return Permission(False, f"Skill '{skill_name}' is not enabled yet.")
     status = _status(auth_status)
     if status.rank < need.rank:
         return Permission(
@@ -87,6 +123,9 @@ def check_permission(skill_name: str, auth_status=AuthStatus.GUEST) -> Permissio
             f"Skill '{skill_name}' requires a {need.value} identity (speaker is {status.value}).",
             required_status=need.value,
         )
+    if requires_confirmation(skill_name) and not confirmed:
+        return Permission(True, "Skill is allowed once the speaker confirms it.",
+                          requires_confirmation=True, required_status=need.value)
     return Permission(True, "Skill is allowed.", required_status=need.value)
 
 

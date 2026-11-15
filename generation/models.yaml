@@ -1,0 +1,66 @@
+# Local small language models (llama.cpp / GGUF). Weights live in models/
+# (gitignored); fetch them with:  python scripts/fetch_models.py
+#
+# Disable local models entirely with AEGIS_LOCAL_MODELS=0. Point at another
+# folder with AEGIS_MODELS_DIR, or another config file with AEGIS_MODELS_CONFIG.
+#
+# est_ram_mb values are PLANNING ESTIMATES for Q4_K_M with the n_ctx below,
+# not measurements. Replace them with numbers from scripts/bench_models.py
+# run on the target Raspberry Pi 5.
+
+enabled: true
+models_dir: models
+
+# Free RAM that must remain after a model loads (STT, TTS, bridge, OS).
+reserve_mb: 600
+# Unload the resident model after this many idle seconds (0 = never).
+idle_unload_s: 600
+# Load this model in the background at startup ("" = load on first use).
+preload: qwen2.5-0.5b
+# Consecutive failures before a model is benched for cooldown_s seconds.
+max_failures: 3
+cooldown_s: 300
+# Recent conversation turns sent to the local model (user+assistant messages).
+history_turns: 6
+
+models:
+  qwen2.5-0.5b:
+    file: qwen2.5-0.5b-instruct-q4_k_m.gguf
+    tier: 1
+    n_ctx: 2048
+    n_threads: 4
+    est_ram_mb: 700
+    # The 0.5B model ignores "1-3 sentences" and rambles; cap it harder.
+    max_tokens: 90
+    temperature: 0.7
+    timeout_s: 30
+  qwen2.5-1.5b:
+    file: qwen2.5-1.5b-instruct-q4_k_m.gguf
+    tier: 2
+    n_ctx: 2048
+    n_threads: 4
+    est_ram_mb: 1600
+    max_tokens: 200
+    temperature: 0.7
+    timeout_s: 45
+
+routing:
+  small: qwen2.5-0.5b
+  large: qwen2.5-1.5b
+  # More words than this = complex task (large model).
+  long_input_words: 14
+  # May a task fall back to the small model when the large one is unusable
+  # or doesn't fit in RAM? 0.5B Hindi quality is poor, so Hindi defers to
+  # cloud/offline instead by default.
+  downgrade:
+    complex: true
+    hindi: false
+  complex_markers: [why, how, explain, compare, difference, plan, describe, summarize,
+                    analyse, analyze, "what if", "step by step",
+                    kyun, kyon, kaise, samjhao, samjha, batao kaise, matlab,
+                    क्यों, कैसे, समझाओ, समझाइए, मतलब, तुलना]
+  # Requests that need a tool. Local models have none; these go to the
+  # cloud when it is configured, otherwise the local model answers honestly.
+  tool_markers: [weather, temperature, forecast, rain, remember, forget,
+                 mausam, barish, yaad rakh, yaad rakhna, bhool ja, bhool jao,
+                 मौसम, बारिश, तापमान, याद रख, याद रखना, भूल जा, भूल जाओ]

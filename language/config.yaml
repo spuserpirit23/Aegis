@@ -1,6 +1,7 @@
-# Which languages the engine has scripted coverage for.
-# Adding a language = adding a scripts/<code>.yaml file + listing it here.
-# No code changes needed.
+# Languages with scripted coverage. Adding a language = adding a
+# language/<code>.yaml file (responses + patterns) and listing it here.
+# No code changes needed. Languages without scripts still work with a
+# cloud model; scripted/offline replies then use default_language.
 supported_languages:
   - en
   - hi
@@ -8,13 +9,11 @@ supported_languages:
 default_language: en
 min_detection_confidence: 0.5
 
-# Intents that have scripted (zero-LLM) responses. Anything not listed
-# here always falls through to the LLM backend.
-known_intents:
+# Intents answered from scripts even when a cloud model is available
+# (zero-LLM path). Anything else goes to the model; with no model, the
+# offline fallback still answers every intent the scripts cover.
+scripted_intents:
   - greeting
   - status_check
   - farewell
-
-# Which GenerationBackend to instantiate. Swap "gemini" for "local" once
-# LocalModelBackend is implemented, with no router/detector changes.
-backend: gemini
+  - thanks

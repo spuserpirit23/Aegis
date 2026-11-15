@@ -1,0 +1,39 @@
+# Local models through Ollama instead of in-process llama.cpp.
+#   ollama pull qwen2.5:0.5b && ollama pull qwen2.5:1.5b
+#   AEGIS_MODELS_CONFIG=examples/ollama_provider/models.ollama.yaml aegis start
+runtime: "examples/ollama_provider/ollama_provider.py:OllamaProvider"
+
+enabled: true
+models_dir: models          # unused by Ollama, kept for the schema
+# Ollama keeps the weights in its own process, so Aegis can't see them in
+# est_ram_mb. Keep a reserve so STT/TTS still have room on a small machine.
+reserve_mb: 400
+idle_unload_s: 600
+preload: qwen2.5-0.5b
+max_failures: 3
+cooldown_s: 120
+history_turns: 6
+
+models:
+  qwen2.5-0.5b:
+    ollama_model: qwen2.5:0.5b
+    tier: 1
+    est_ram_mb: 50          # Aegis-side cost only; Ollama's own memory is separate
+    max_tokens: 90
+    temperature: 0.7
+    timeout_s: 30
+  qwen2.5-1.5b:
+    ollama_model: qwen2.5:1.5b
+    tier: 2
+    est_ram_mb: 50
+    max_tokens: 200
+    temperature: 0.7
+    timeout_s: 45
+
+routing:
+  small: qwen2.5-0.5b
+  large: qwen2.5-1.5b
+  long_input_words: 14
+  downgrade: {complex: true, hindi: false}
+  complex_markers: [why, how, explain, compare, plan, kyun, kaise, samjhao, क्यों, कैसे, समझाओ]
+  tool_markers: [weather, forecast, remember, forget, mausam, मौसम, याद रख]

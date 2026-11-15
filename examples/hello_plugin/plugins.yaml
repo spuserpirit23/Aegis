@@ -1,0 +1,6 @@
+# Plugin config for the hello_plugin example (point AEGIS_PLUGINS_CONFIG here).
+plugins:
+  dice:
+    enabled: true
+    settings:
+      max_dice: 6

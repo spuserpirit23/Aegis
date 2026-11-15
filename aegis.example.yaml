@@ -1,0 +1,22 @@
+# Aegis project settings (non-secret). Copy to aegis.yaml to use it.
+# Environment variables and .env override anything here.
+
+# cloud_model: gemini-3.6-flash      # Cloud model id.
+# embodiment: desktop      # Embodiment profile: a name in embodiments/ or a .yaml path.
+# local_models: true      # Use local GGUF models (Qwen2.5 0.5B/1.5B via llama.cpp).
+# models_dir:      # Folder holding the GGUF files (default: models/).
+# models_config:      # Local model config (default: generation/models.yaml).
+# fasttext_model: lid.176.ftz      # fasttext language-ID model file.
+# stt_language:      # Force the speech-recognition locale, e.g. hi-IN (default: follow the conversation).
+# emotion_provider:      # Emotion analysis: rule (no model), local (transformers), cloud (Gemini), auto.
+# emotion_config:      # Emotion engine config (default: mind/emotion.yaml).
+# emotion_cloud_model:      # Cloud model for emotion analysis.
+# emotion_local_model:      # Hugging Face model for local emotion analysis.
+# plugins: true      # Enable the plugin system.
+# plugins_config:      # Plugin config (default: plugins/plugins.yaml).
+# plugins_dir:      # Extra folder of your own plugins (*.py defining PLUGIN_CLASS).
+# memory_path: memory.json      # Conversation memory file (relative to the project root).
+# bridge_allowed_origins:      # Browser origins allowed to call the bridge, comma-separated.
+# audit_log:      # Security audit log (default: logs/audit.jsonl).
+# log_level: INFO      # Log file level.
+# log_file: logs/aegis.log      # Application log (default: logs/aegis.log; 'off' disables it).

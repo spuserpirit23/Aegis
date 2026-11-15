@@ -1,0 +1,61 @@
+[build-system]
+requires = ["setuptools>=70.1"]   # 70.1+ builds wheels without the separate `wheel` package
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aegis-assistant"
+dynamic = ["version"]          # single source: aegis/__init__.py (__version__)
+description = "Aegis: an embodied, bilingual (Hindi/English) assistant framework with local models, plugins and hardware abstraction."
+readme = "readme.md"
+requires-python = ">=3.10"
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+# Core: enough to run Aegis offline in any embodiment (scripted + offline replies).
+dependencies = [
+    "pyyaml>=6.0",
+    "requests>=2.31.0",
+    "google-genai>=1.0.0",     # imported by the planner at start-up (cloud client)
+]
+
+[project.optional-dependencies]
+# Statistical language detection (fasttext lid.176). Without it: script + marker rules.
+language = ["fasttext-wheel", "numpy<2"]
+# Desktop microphone + speakers (voice/stt.py, voice/tts.py).
+voice = ["SpeechRecognition>=3.10.0", "PyAudio>=0.2.14", "pyttsx3>=2.90"]
+# Local small language models (Qwen2.5 GGUF via llama.cpp). Compiles on a Pi.
+slm = ["llama-cpp-python>=0.3.0", "psutil>=5.9"]
+# On-device emotion classifier (several GB).
+emotion-local = ["torch>=2.0.0", "transformers>=4.30.0"]
+# Serial motor controller for a real rover.
+robot = ["pyserial>=3.5"]
+dev = ["pytest>=8.0.0"]
+# Everything a desktop install uses (what install.bat / install.sh install).
+desktop = ["aegis-assistant[language,voice,dev]"]
+
+[project.scripts]
+aegis = "core.cli:main"
+
+[tool.setuptools]
+# Aegis runs from its project folder (memory.json, models/, logs/ live there),
+# so install it editable:  pip install -e ".[desktop]"
+packages = [
+    "aegis",                                   # the public, versioned API
+    "brain", "core", "generation", "generation.models", "hal", "language",
+    "plugins", "plugins.builtin", "skills", "voice",   # internal (see docs/versioning.md)
+]
+py-modules = ["main", "aegis_bridge", "start"]
+
+[tool.setuptools.dynamic]
+version = {attr = "aegis.__version__"}
+
+[tool.setuptools.package-data]
+generation = ["*.yaml"]
+language = ["*.yaml"]
+plugins = ["*.yaml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,8 +1,8 @@
-[gd_scene load_steps=18 format=3 uid="uid://d4e7b8c9a1f2e"]
+[gd_scene load_steps=19 format=3 uid="uid://d4e7b8c9a1f2e"]
 
 [ext_resource type="Script" path="res://scripts/aegis_main_ui.gd" id="1_main"]
 [ext_resource type="Texture2D" path="res://assets/icon_logo.png" id="2_logo"]
-[ext_resource type="Texture2D" path="res://assets/character_avatar.png" id="3_avatar"]
+[ext_resource type="PackedScene" uid="uid://41m5b3bhujw" path="res://scenes/AegisFace.tscn" id="3_face"]
 [ext_resource type="Texture2D" path="res://assets/icon_conversation.png" id="5_conv"]
 [ext_resource type="Texture2D" path="res://assets/icon_memory.png" id="6_mem"]
 [ext_resource type="Texture2D" path="res://assets/icon_trust.png" id="7_trust"]
@@ -12,12 +12,6 @@
 [ext_resource type="Texture2D" path="res://assets/icon_tools.png" id="11_tools"]
 [ext_resource type="Texture2D" path="res://assets/icon_settings.png" id="12_sett"]
 [ext_resource type="Texture2D" path="res://assets/icon_mic.png" id="13_mic"]
-[ext_resource type="Texture2D" path="res://assets/icon_info.png" id="14_info"]
-[ext_resource type="Texture2D" path="res://assets/icon_inst_chat.png" id="15_ichat"]
-[ext_resource type="Texture2D" path="res://assets/icon_inst_plugins.png" id="16_iplug"]
-[ext_resource type="Texture2D" path="res://assets/icon_inst_shield.png" id="17_ishield"]
-[ext_resource type="Texture2D" path="res://assets/icon_inst_gear.png" id="18_igear"]
-[ext_resource type="Texture2D" path="res://assets/icon_inst_help.png" id="19_ihelp"]
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_captions"]
 bg_color = Color(0.035, 0.03, 0.055, 0.94)
@@ -82,22 +76,6 @@ content_margin_left = 14.0
 content_margin_top = 6.0
 content_margin_right = 14.0
 content_margin_bottom = 6.0
-
-[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_instructions"]
-bg_color = Color(0.035, 0.03, 0.055, 0.9)
-border_width_left = 1
-border_width_top = 1
-border_width_right = 1
-border_width_bottom = 1
-border_color = Color(0.3, 0.15, 0.48, 0.65)
-corner_radius_top_left = 14
-corner_radius_top_right = 14
-corner_radius_bottom_right = 14
-corner_radius_bottom_left = 14
-content_margin_left = 18.0
-content_margin_top = 16.0
-content_margin_right = 18.0
-content_margin_bottom = 16.0
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_status_box"]
 bg_color = Color(0.04, 0.035, 0.07, 0.8)
@@ -181,17 +159,10 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 
-[node name="Avatar" type="TextureRect" parent="CenterContainer/AvatarAnchor"]
-layout_mode = 1
-anchors_preset = 15
-anchor_right = 1.0
-anchor_bottom = 1.0
-grow_horizontal = 2
-grow_vertical = 2
-mouse_filter = 2
-texture = ExtResource("3_avatar")
-expand_mode = 1
-stretch_mode = 5
+[node name="Face" parent="CenterContainer/AvatarAnchor" instance=ExtResource("3_face")]
+position = Vector2(140, 175)
+scale = Vector2(1.2, 1.2)
+standalone = false
 
 [node name="TopHeader" type="VBoxContainer" parent="."]
 layout_mode = 1
@@ -209,7 +180,7 @@ theme_override_constants/separation = 4
 layout_mode = 2
 theme_override_colors/font_color = Color(0.18, 0.85, 0.45, 1)
 theme_override_font_sizes/font_size = 9
-text = "● SYSTEM ONLINE ●"
+text = "● CONNECTING ●"
 horizontal_alignment = 1
 
 [node name="WelcomeTitle" type="Label" parent="TopHeader"]
@@ -242,13 +213,21 @@ text = "EMOTION: NEUTRAL"
 layout_mode = 2
 theme_override_colors/font_color = Color(0.35, 0.85, 0.95, 1)
 theme_override_font_sizes/font_size = 9
-text = "TRUST: MEDIUM (60/100)"
+text = "TRUST: --"
 
 [node name="UserBadge" type="Label" parent="TopHeader/TelemetryBar"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.9, 0.8, 0.5, 1)
 theme_override_font_sizes/font_size = 9
 text = "IDENTITY: GUEST"
+
+[node name="ModelBadge" type="Label" parent="TopHeader/TelemetryBar"]
+layout_mode = 2
+tooltip_text = "Reply source, read from the bridge's provider configuration"
+mouse_filter = 1
+theme_override_colors/font_color = Color(0.55, 0.85, 0.75, 1)
+theme_override_font_sizes/font_size = 9
+text = "MODEL: --"
 
 
 [node name="LeftPanel" type="Control" parent="."]
@@ -368,7 +347,7 @@ anchors_preset = 12
 anchor_top = 1.0
 anchor_right = 1.0
 anchor_bottom = 1.0
-offset_top = -68.0
+offset_top = -110.0
 grow_horizontal = 2
 grow_vertical = 0
 theme_override_styles/panel = SubResource("StyleBoxFlat_status_box")
@@ -381,7 +360,17 @@ theme_override_constants/separation = 4
 layout_mode = 2
 theme_override_colors/font_color = Color(0.18, 0.85, 0.45, 1)
 theme_override_font_sizes/font_size = 8
-text = "● SYSTEM ONLINE"
+text = "● CONNECTING..."
+
+[node name="HealthLabel" type="RichTextLabel" parent="LeftPanel/BottomStatus/VBox"]
+layout_mode = 2
+mouse_filter = 1
+theme_override_font_sizes/normal_font_size = 8
+theme_override_font_sizes/bold_font_size = 8
+bbcode_enabled = true
+text = "[color=#94a3b8]waiting for bridge...[/color]"
+fit_content = true
+scroll_active = false
 
 [node name="ClockContainer" type="VBoxContainer" parent="LeftPanel/BottomStatus/VBox"]
 layout_mode = 2
@@ -398,191 +387,6 @@ layout_mode = 2
 theme_override_colors/font_color = Color(0.55, 0.52, 0.65, 1)
 theme_override_font_sizes/font_size = 8
 text = "16 AUG 2026"
-
-[node name="RightPanel" type="PanelContainer" parent="."]
-layout_mode = 1
-anchors_preset = 11
-anchor_left = 1.0
-anchor_right = 1.0
-anchor_bottom = 1.0
-offset_left = -305.0
-offset_top = 40.0
-offset_right = -20.0
-offset_bottom = -215.0
-grow_horizontal = 0
-grow_vertical = 2
-theme_override_styles/panel = SubResource("StyleBoxFlat_instructions")
-
-[node name="VBox" type="VBoxContainer" parent="RightPanel"]
-layout_mode = 2
-theme_override_constants/separation = 12
-
-[node name="Header" type="HBoxContainer" parent="RightPanel/VBox"]
-layout_mode = 2
-
-[node name="Title" type="Label" parent="RightPanel/VBox/Header"]
-layout_mode = 2
-size_flags_horizontal = 3
-theme_override_colors/font_color = Color(0.72, 0.35, 0.95, 1)
-theme_override_font_sizes/font_size = 11
-text = "INSTRUCTIONS"
-
-[node name="InfoIcon" type="TextureRect" parent="RightPanel/VBox/Header"]
-custom_minimum_size = Vector2(16, 16)
-layout_mode = 2
-texture = ExtResource("14_info")
-expand_mode = 1
-stretch_mode = 5
-
-[node name="Card1" type="HBoxContainer" parent="RightPanel/VBox"]
-layout_mode = 2
-theme_override_constants/separation = 10
-
-[node name="Icon" type="TextureRect" parent="RightPanel/VBox/Card1"]
-custom_minimum_size = Vector2(22, 22)
-layout_mode = 2
-size_flags_vertical = 0
-texture = ExtResource("15_ichat")
-expand_mode = 1
-stretch_mode = 5
-
-[node name="Col" type="VBoxContainer" parent="RightPanel/VBox/Card1"]
-layout_mode = 2
-size_flags_horizontal = 3
-theme_override_constants/separation = 2
-
-[node name="Heading" type="Label" parent="RightPanel/VBox/Card1/Col"]
-layout_mode = 2
-theme_override_colors/font_color = Color(1, 1, 1, 1)
-theme_override_font_sizes/font_size = 10
-text = "START A CONVERSATION"
-
-[node name="Desc" type="Label" parent="RightPanel/VBox/Card1/Col"]
-layout_mode = 2
-theme_override_colors/font_color = Color(0.62, 0.58, 0.7, 1)
-theme_override_font_sizes/font_size = 8
-text = "Type your message in the caption box below to start talking with Aegis."
-autowrap_mode = 2
-
-[node name="Card2" type="HBoxContainer" parent="RightPanel/VBox"]
-layout_mode = 2
-theme_override_constants/separation = 10
-
-[node name="Icon" type="TextureRect" parent="RightPanel/VBox/Card2"]
-custom_minimum_size = Vector2(22, 22)
-layout_mode = 2
-size_flags_vertical = 0
-texture = ExtResource("16_iplug")
-expand_mode = 1
-stretch_mode = 5
-
-[node name="Col" type="VBoxContainer" parent="RightPanel/VBox/Card2"]
-layout_mode = 2
-size_flags_horizontal = 3
-theme_override_constants/separation = 2
-
-[node name="Heading" type="Label" parent="RightPanel/VBox/Card2/Col"]
-layout_mode = 2
-theme_override_colors/font_color = Color(1, 1, 1, 1)
-theme_override_font_sizes/font_size = 10
-text = "USE PLUGINS"
-
-[node name="Desc" type="Label" parent="RightPanel/VBox/Card2/Col"]
-layout_mode = 2
-theme_override_colors/font_color = Color(0.62, 0.58, 0.7, 1)
-theme_override_font_sizes/font_size = 8
-text = "Access powerful features and modules from the plugins panel on the left."
-autowrap_mode = 2
-
-[node name="Card3" type="HBoxContainer" parent="RightPanel/VBox"]
-layout_mode = 2
-theme_override_constants/separation = 10
-
-[node name="Icon" type="TextureRect" parent="RightPanel/VBox/Card3"]
-custom_minimum_size = Vector2(22, 22)
-layout_mode = 2
-size_flags_vertical = 0
-texture = ExtResource("17_ishield")
-expand_mode = 1
-stretch_mode = 5
-
-[node name="Col" type="VBoxContainer" parent="RightPanel/VBox/Card3"]
-layout_mode = 2
-size_flags_horizontal = 3
-theme_override_constants/separation = 2
-
-[node name="Heading" type="Label" parent="RightPanel/VBox/Card3/Col"]
-layout_mode = 2
-theme_override_colors/font_color = Color(1, 1, 1, 1)
-theme_override_font_sizes/font_size = 10
-text = "STAY INFORMED"
-
-[node name="Desc" type="Label" parent="RightPanel/VBox/Card3/Col"]
-layout_mode = 2
-theme_override_colors/font_color = Color(0.62, 0.58, 0.7, 1)
-theme_override_font_sizes/font_size = 8
-text = "System status and updates are displayed in real-time."
-autowrap_mode = 2
-
-[node name="Card4" type="HBoxContainer" parent="RightPanel/VBox"]
-layout_mode = 2
-theme_override_constants/separation = 10
-
-[node name="Icon" type="TextureRect" parent="RightPanel/VBox/Card4"]
-custom_minimum_size = Vector2(22, 22)
-layout_mode = 2
-size_flags_vertical = 0
-texture = ExtResource("18_igear")
-expand_mode = 1
-stretch_mode = 5
-
-[node name="Col" type="VBoxContainer" parent="RightPanel/VBox/Card4"]
-layout_mode = 2
-size_flags_horizontal = 3
-theme_override_constants/separation = 2
-
-[node name="Heading" type="Label" parent="RightPanel/VBox/Card4/Col"]
-layout_mode = 2
-theme_override_colors/font_color = Color(1, 1, 1, 1)
-theme_override_font_sizes/font_size = 10
-text = "CUSTOMIZE"
-
-[node name="Desc" type="Label" parent="RightPanel/VBox/Card4/Col"]
-layout_mode = 2
-theme_override_colors/font_color = Color(0.62, 0.58, 0.7, 1)
-theme_override_font_sizes/font_size = 8
-text = "Adjust settings and preferences to personalize your experience."
-autowrap_mode = 2
-
-[node name="Card5" type="HBoxContainer" parent="RightPanel/VBox"]
-layout_mode = 2
-theme_override_constants/separation = 10
-
-[node name="Icon" type="TextureRect" parent="RightPanel/VBox/Card5"]
-custom_minimum_size = Vector2(22, 22)
-layout_mode = 2
-size_flags_vertical = 0
-texture = ExtResource("19_ihelp")
-expand_mode = 1
-stretch_mode = 5
-
-[node name="Col" type="VBoxContainer" parent="RightPanel/VBox/Card5"]
-layout_mode = 2
-size_flags_horizontal = 3
-theme_override_constants/separation = 2
-
-[node name="Heading" type="Label" parent="RightPanel/VBox/Card5/Col"]
-layout_mode = 2
-theme_override_colors/font_color = Color(1, 1, 1, 1)
-theme_override_font_sizes/font_size = 10
-text = "NEED HELP?"
-
-[node name="Desc" type="Label" parent="RightPanel/VBox/Card5/Col"]
-layout_mode = 2
-theme_override_colors/font_color = Color(0.62, 0.58, 0.7, 1)
-theme_override_font_sizes/font_size = 8
-text = "Aegis is here to assist you whenever you need it."
-autowrap_mode = 2
 
 [node name="CaptionsPanel" type="PanelContainer" parent="."]
 layout_mode = 1
@@ -680,7 +484,7 @@ alignment = 2
 layout_mode = 2
 theme_override_colors/font_color = Color(0.68, 0.65, 0.78, 1)
 theme_override_font_sizes/font_size = 9
-text = "AEGIS IS LISTENING"
+text = "CONNECTING TO AEGIS..."
 
 [node name="WaveRight" type="HBoxContainer" parent="AudioVisualizer"]
 layout_mode = 2

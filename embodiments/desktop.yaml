@@ -1,0 +1,13 @@
+# Desktop Agent: today's Aegis. Microphone + speakers + the Godot face.
+name: desktop
+ui: bridge                       # HTTP bridge + Godot UI (falls back to "open it manually")
+voice:
+  input: google                  # microphone + Google web speech (needs internet)
+  output: auto                   # pyttsx3 on Windows/macOS, espeak-ng on Linux, else console
+actuators: {}
+sensors: {}
+self_description: >
+  A desktop assistant: voice and text only, shown as an animated face on screen.
+  It has no body, cannot move and has no sensors, so it never claims to.
+settings:
+  launch_godot: true

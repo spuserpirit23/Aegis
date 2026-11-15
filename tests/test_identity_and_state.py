@@ -192,9 +192,8 @@ def test_interaction_id_is_stored_in_state_not_facts(path):
                 return FakeInteraction()
 
     planner.client = FakeClient
-    planner.uses_fallback = False
-    planner._respond_direct("hello")
-    planner._respond_direct("again")
+    planner.respond("what should we build next?")
+    planner.respond("tell me more")
     assert "_last_interaction_id" not in planner.current_user.facts
     assert planner.current_user.get_state("_last_interaction_id") == "v1_abc"
     assert FakeClient.interactions.calls[-1]["previous_interaction_id"] == "v1_abc"
@@ -299,7 +298,7 @@ def test_status_endpoints_have_no_hardcoded_health_claims(path):
     analytics = bridge.analytics_state()
     assert "status" not in analytics and "memory_footprint" not in analytics
     integrations = bridge.integrations_state()
-    assert integrations["gemini_api"]["status"] == "NOT CONFIGURED"
+    assert integrations["llm"]["status"] == "NOT CONFIGURED"
     assert integrations["godot_frontend"]["status"] == "NOT SEEN"
-    assert integrations["speech_tts"]["status"] in {"UNTESTED", "UNAVAILABLE", "OK", "ERROR"}
+    assert integrations["speech_tts"]["status"] in {"UNTESTED", "UNAVAILABLE", "OK", "ERROR", "NO_VOICE"}
     assert "status" not in bridge.memory_state()

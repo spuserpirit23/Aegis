@@ -30,3 +30,12 @@ godot_ui/screenshot.png.import
 # Per-launch bridge token and security audit log
 .aegis/
 logs/
+
+# Local model weights (downloaded by scripts/fetch_models.py; never commit)
+/models/
+*.gguf
+
+# Packaging build output (pip install -e . / python -m build)
+*.egg-info/
+build/
+dist/

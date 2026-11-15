@@ -203,23 +203,74 @@ The system should be able to replace the underlying language model without losin
 * Emotional state
 * Relationships
 * Goals
-### Generation backends
+### Language and generation
 
-Response generation is provider-neutral and follows a deterministic fallback chain:
+Every reply takes one path: `language.LanguageEngine` detects the language,
+recognises scripted intents, attaches the reply-language policy, and hands a
+single `GenerationRequest` to a provider-neutral fallback chain:
 
 ```text
-ScriptedBackend -> LocalModelBackend -> CloudLLMBackend -> external provider
+ScriptedBackend -> LocalModelBackend -> CloudLLMBackend -> OfflineBackend
 ```
 
-Each backend receives a `GenerationRequest` and returns a `GenerationResult`. A backend
-can return `handled=False` to let the router continue. Deployments can provide only the
-backends they support, including scripted-only or offline scripted-plus-local setups.
+* **Language detection** is local and deterministic: Devanagari text is Hindi,
+  romanized Hindi ("aap kaise ho") is recognised by marker words, everything
+  else goes to fasttext/langdetect. One- or two-word replies ("ok") keep the
+  conversation's language unless the evidence for a switch is strong.
+* **Scripted intents** (greeting, status check, farewell, thanks) are matched
+  as whole utterances from `language/<code>.yaml` and answered without a model
+  call. Adding a language means adding a YAML file. No code changes needed.
+* **Reply style** follows the user: Devanagari Hindi gets Devanagari, romanized
+  Hindi/Hinglish gets romanized Hinglish (`language/hi_latn.yaml` for scripted
+  and offline text), English stays English. A short reply ("ok") keeps the
+  conversation's style.
+* **Local** small language models (Qwen2.5 0.5B and 1.5B, GGUF via
+  llama.cpp) are the primary generator. See *Local models* below.
+* **Cloud** generation (Gemini, optional) receives `request.language` plus
+  the language policy and has the tools (weather, remember/forget). It is
+  used when the local model fails, is unavailable, or the request needs a
+  tool. If the call fails, the backend declines with the error instead of
+  failing the turn.
+* **Offline** always answers: identity confirmations, confirmed-action
+  outcomes, every scripted intent, and otherwise an honest "I'm offline"
+  notice, all in the user's language.
 
-The old `LanguageEngine(gemini_client=client)` constructor is replaced by
-`LanguageEngine(generation=router)` for full control, or
-`LanguageEngine(cloud_provider=provider)` for the default scripted-to-cloud setup.
-Existing `language.backend.GeminiBackend` imports remain available as a compatibility
-adapter, but provider-specific code now lives under `providers/`.
+### Local models
+
+`generation/models/` keeps the local runtime replaceable:
+
+| Piece | Role |
+|---|---|
+| `provider.py` | `ModelProvider` interface: `load`, `unload`, `generate`. |
+| `llama_cpp.py` | In-process llama-cpp-python provider (the only file that imports it). |
+| `selector.py` | Deterministic task routing: simple English → 0.5B; Hindi/Hinglish, long or reasoning requests → 1.5B; tool requests → cloud if configured. Keeps the resident model when it is already good enough, to avoid swaps. |
+| `manager.py` | One model resident at a time; loads only if measured free RAM stays above `reserve_mb`; unloads when idle; benches a model after repeated failures. |
+| `generation/models.yaml` | Model files, context, threads, RAM estimates, routing thresholds. |
+
+The local backend never phrases identity or permission outcomes (those stay
+scripted), validates that replies are in the requested script and don't
+leak the base model's identity, and gets a compact prompt built from the
+same mind, trust, emotion, identity and memory state as the cloud prompt.
+
+```bash
+pip install -r requirements-slm.txt     # llama-cpp-python + psutil
+python scripts/fetch_models.py          # weights into models/ (gitignored)
+python scripts/bench_models.py --with-voice --json bench.json   # on the Pi
+```
+
+`AEGIS_LOCAL_MODELS=0` disables local models. The `est_ram_mb` values in
+`models.yaml` are estimates until replaced with benchmark numbers from the
+target Raspberry Pi 5.
+
+### Actions that need approval
+
+Skills listed in `permission.SKILL_REQUIRES_CONFIRMATION` (currently
+`forget_fact`) never run on the model's say-so. The call becomes a pending
+action (`brain/actions.py`) and Aegis asks the speaker. Their next message
+decides it: yes (English or Hindi) runs it after re-checking permission, no
+cancels it, and anything else cancels it as superseded. A pending action
+expires after two minutes, is bound to the speaker who was asked, and is
+dropped on a speaker change or conversation reset. Every step is audited.
 
 ### Emotion engine
 
@@ -346,11 +397,97 @@ settings changes, resets, permission denials) are appended to
 `logs/audit.jsonl`, or the path in `AEGIS_AUDIT_LOG`. Secrets are redacted and
 message content is never logged. `GET /audit` returns recent entries.
 
+### Visual interface
+
+The Godot dashboard (`godot_ui/`) shows only what the bridge measured. When
+the bridge is unreachable it says so rather than keeping stale values.
+
+* **Face.** `AegisFace` is driven by `GET /state`'s `face` field, which
+  `brain/face.py` derives from Aegis's regulated emotion tendency (concern,
+  never anger, when the user is upset) and its intensity. The face also shows
+  thinking while a reply is generated, moves its mouth while speech is playing,
+  nods when a reply starts, tilts its head while listening or waiting on a
+  yes/no, and blinks.
+* **Health.** `/state` carries `health` (LLM, microphone, speech output) and a
+  `model` summary built from the live provider configuration. The header names
+  whatever is degraded. The microphone probe runs in the background and is
+  cached, so polling never blocks on audio hardware.
+* **Model.** The model name comes from `AEGIS_MODEL` (default
+  `gemini-3.6-flash`). It is shown as active only when `GEMINI_API_KEY` is set,
+  and LLM health reads `OK` only after the model has actually produced a reply.
+* **Voice.** While listening, `GET /listen_status` reports the measured input
+  level, whether speech was detected, and the time left before capture gives
+  up. Failures are reported by kind (no speech, mic unavailable, service
+  error). Listening is refused while Aegis is speaking, so it never transcribes
+  its own voice. Press Esc to cancel.
+
+---
+
+# 🚀 Getting started (developers)
+
+Full developer documentation is in [docs/](docs/README.md): architecture,
+installation, configuration, the Core API reference, plugin, skill, model
+provider and hardware guides, examples, and troubleshooting.
+
+### Install
+
+```bash
+# Windows                         # Linux / macOS / Raspberry Pi
+install.bat                       ./install.sh
+install.bat --slm                 ./install.sh --slm        # + local models (llama.cpp)
+                                  ./install.sh --no-voice   # headless rover
+```
+
+Both create `.venv`, install Aegis editable from `pyproject.toml`
+(`pip install -e ".[desktop]"`), create `.env` from `.env.example`, and run
+`aegis doctor`. Optional features are extras: `language`, `voice`, `slm`,
+`emotion-local`, `robot`, `dev`. Download the local models with
+`aegis models fetch`.
+
+### Configure
+
+Every setting is listed in `core/settings.py` and in the generated
+`.env.example`. Priority: environment > `.env` > `aegis.yaml` > default.
+Secrets (API keys, tokens) belong only in `.env`; shared non-secret settings
+can go in `aegis.yaml` (see `aegis.example.yaml`). Per-module files stay where
+they are: `generation/models.yaml` (models), `mind/*.yaml` (persona, emotion),
+`plugins/plugins.yaml` (plugins), `embodiments/*.yaml` (hardware).
+
+### Run, stop, diagnose
+
+```bash
+aegis start                      # desktop: bridge + Godot UI      (or run_ui.bat)
+aegis start --cli                # same body, in the terminal      (or run.bat)
+aegis start -e rover --cli       # simulated rover
+aegis status | aegis stop        # graceful stop (bridge) or SIGTERM (terminal)
+aegis doctor [--hardware] [--report report.json]
+aegis config                     # effective settings and where each came from
+aegis logs                       # logs/aegis.log (security events: logs/audit.jsonl)
+aegis embodiments | aegis plugins
+```
+
+On Windows use `aegis.bat`, elsewhere `./aegis.sh` (or plain `aegis` inside the
+activated venv).
+
+### Extend without touching the core
+
+- **Plugin:** a `.py` file defining `PLUGIN_CLASS` (see `plugins/api.py` and
+  the examples in `plugins/builtin/`), dropped in `plugins/builtin/` or a folder
+  named by `AEGIS_PLUGINS_DIR`, then enabled in `plugins/plugins.yaml`.
+- **Body:** a new `embodiments/<name>.yaml` choosing voice devices, actuators,
+  sensors and UI, plus a truthful `self_description`. New device types
+  implement the Protocols in `hal/interfaces.py`.
+
+Run the tests with `.venv\Scripts\python -m pytest` (Windows) or
+`.venv/bin/python -m pytest`.
+
 ---
 
 # 🔌 Plugins
 
-Aegis is designed around a plugin/skill architecture.
+Aegis is designed around a plugin/skill architecture. It is implemented in
+`plugins/` (six example plugins ship disabled); the overview below is the idea
+behind it.
 
 Plugins provide capabilities.
 
@@ -562,6 +699,8 @@ Add your Gemini key to a `.env` file in the project root (without it, Aegis runs
 
 ```text
 GEMINI_API_KEY=your-key-here
+# Optional: the Gemini model to use (default gemini-3.6-flash)
+AEGIS_MODEL=gemini-3.6-flash
 ```
 
 Run Aegis:

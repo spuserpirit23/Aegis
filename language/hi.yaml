@@ -1,4 +1,38 @@
-greeting: "नमस्ते! आपसे बात करके अच्छा लगा।"
-status_check: "मैं ठीक हूँ, पूछने के लिए धन्यवाद।"
-farewell: "फिर मिलते हैं।"
-fallback: "मुझे अभी इसका जवाब नहीं पता।"
+# Hindi scripts. Same structure as en.yaml. Replies are pure Hindi in
+# Devanagari; patterns also accept common romanized Hindi. Romanized
+# (Hinglish) replies for Latin-script users live in hi_latn.yaml.
+
+responses:
+  greeting:
+    known: "नमस्ते {name}! आपसे बात करके अच्छा लगा।"
+    guest: "नमस्ते! लगता है हम पहली बार मिल रहे हैं। मैं आपको किस नाम से बुलाऊँ?"
+    default: "नमस्ते! आपसे बात करके अच्छा लगा।"
+  status_check: "मैं ठीक हूँ, पूछने के लिए धन्यवाद।"
+  farewell:
+    known: "फिर मिलते हैं, {name}।"
+    default: "फिर मिलते हैं।"
+  thanks: "आपका स्वागत है।"
+
+  confirm_name: "बस पक्का करने के लिए, क्या मैं आपको {name} के नाम से याद रखूँ?"
+  name_confirmed: "ठीक है, {name}। मैं आपको याद रखूँगा।"
+  name_rejected: "ठीक है, मैं वह नाम इस्तेमाल नहीं करूँगा। मैं आपको किस नाम से बुलाऊँ?"
+  name_protected: "\"{name}\" प्रोफ़ाइल सुरक्षित है। इसका उपयोग करने के लिए कृपया Aegis ऐप में सत्यापन करें।"
+
+  action_done: "हो गया: {action}।"
+  action_failed: "मैं यह नहीं कर सका ({action}): {error}"
+  action_cancelled: "ठीक है, मैं यह नहीं करूँगा: {action}।"
+  action_expired: "यह अनुरोध ({action}) समाप्त हो गया, इसलिए मैंने इसे नहीं किया। अगर अब भी चाहिए तो फिर से कहें।"
+  action_denied: "मैं आपके लिए यह नहीं कर सकता ({action}): {error}"
+
+  offline_unconfigured: "अभी कोई AI मॉडल सेट नहीं है (लोकल मॉडल डाउनलोड करें या GEMINI_API_KEY सेट करें), इसलिए मैं केवल अभिवादन और पुष्टि जैसी सरल बातें ही संभाल सकता हूँ।"
+  offline_unavailable: "मैं अभी अपने भाषा मॉडल तक नहीं पहुँच पा रहा हूँ, इसलिए केवल अभिवादन और पुष्टि जैसी सरल बातें ही संभाल सकता हूँ। कृपया थोड़ी देर बाद फिर कोशिश करें।"
+
+patterns:
+  greeting: [नमस्ते, नमस्कार, नमस्ते जी, प्रणाम, राम राम, हेलो, हैलो, सुप्रभात, शुभ प्रभात,
+             namaste, namaskar, namaste ji, pranam, ram ram]
+  status_check: [आप कैसे हैं, कैसे हैं आप, कैसे हो, आप कैसे हो, क्या हाल है, क्या हाल हैं, सब ठीक है,
+                 aap kaise ho, aap kaise hain, kaise ho, kaise hain aap, kya haal hai, sab theek hai]
+  farewell: [अलविदा, फिर मिलेंगे, फिर मिलते हैं, शुभ रात्रि, बाद में बात करते हैं,
+             alvida, phir milenge, phir milte hain, shubh ratri, baad mein baat karte hain]
+  thanks: [धन्यवाद, शुक्रिया, बहुत धन्यवाद, बहुत शुक्रिया, आपका धन्यवाद,
+           dhanyavaad, dhanyawad, shukriya, bahut shukriya, bahut dhanyavaad]

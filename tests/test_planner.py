@@ -20,8 +20,12 @@ class PlannerFallbackTests(unittest.TestCase):
 
             self.assertIsNone(planner.client)
             self.assertTrue(planner.uses_fallback)
-            reply = planner.respond("hello")
-            self.assertIn("not configured", reply.lower())
+            # Scripted intents still work offline...
+            self.assertIn("hello", planner.respond("hello").lower())
+            # ...and anything else gets an honest offline notice.
+            reply = planner.respond("what is the capital of France?")
+            self.assertIn("gemini_api_key", reply.lower())
+            self.assertEqual(planner.last_route["source"], "offline")
         finally:
             if os.path.exists(path):
                 os.remove(path)

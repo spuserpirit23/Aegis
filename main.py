@@ -1,127 +1,109 @@
-import os
+"""Start Aegis in one embodiment.
+
+    python main.py                         desktop: bridge + Godot UI (default)
+    python main.py --cli                   same body, keyboard/voice in the terminal
+    python main.py --embodiment rover      simulated rover (see embodiments/)
+    python main.py --embodiment rover --script commands.txt   headless, scripted
+    python main.py --list-embodiments
+
+The cognitive core (Planner) is the same in every embodiment; the profile
+chooses the voice devices, actuators, sensors and user interface.
+AEGIS_EMBODIMENT sets the default profile.
+"""
+import argparse
+import logging
+import signal
 import sys
-import shutil
-import subprocess
-import threading
 from pathlib import Path
 
 from brain.memory import Memory
 from brain.planner import Planner
-from voice.stt import listen, microphone_status
-from voice.tts import speak
+from core import runtime
+from core import settings as settings_mod
+from core.logging_setup import configure_logging, log_file_from
+from hal import available_profiles, load_embodiment
+from hal.ui import find_godot as _find_godot  # noqa: F401  (kept for older imports)
+from hal.ui import make_ui
+
+log = logging.getLogger("aegis")
 
 
-def build_planner() -> Planner:
-    memory = Memory(path="memory.json")
-    return Planner(memory)
+def build_planner(embodiment=None, memory_path: str = "memory.json") -> Planner:
+    memory = Memory(path=memory_path)
+    return Planner(memory, embodiment=embodiment)
 
 
-def main():
-    planner = build_planner()
-
-    print("Brain online (voice mode).")
-    print(f"Python: {sys.executable}")
-    print(microphone_status())
-    print("Press Enter to talk, or type a message instead. Type 'exit' to quit.\n")
-
-    while True:
-        try:
-            typed = input("[Enter]=talk> ").strip()
-        except (EOFError, KeyboardInterrupt):
-            print("\nshutting down.")
-            break
-
-        if typed.lower() in ("exit", "quit"):
-            print("shutting down.")
-            break
-
-        if typed:
-            user_text = typed
-        else:
-            user_text = listen()
-            if not user_text:
-                continue
-            print(f"you said: {user_text}")
-
-        reply = planner.respond(user_text)
-        print(f"brain> {reply}\n")
-        speak(reply)
+def _sigterm_to_interrupt(signum, frame):
+    # `aegis stop` (or a service manager) sends SIGTERM: shut down the same
+    # way as Ctrl+C, so plugins stop, motion halts and models unload.
+    raise KeyboardInterrupt
 
 
-def ui_main():
-    from aegis_bridge import create_server
-
-    project_dir = Path(__file__).resolve().parent
+def run(embodiment_name: str | None = None, force_cli: bool = False,
+        script: str | None = None, no_godot: bool = False) -> int:
+    settings = settings_mod.load()
+    if settings.errors:
+        for issue in settings.errors:
+            print(f"Configuration error: {issue.message}")
+        print("Fix .env / aegis.yaml (see .env.example), or run `aegis doctor`.")
+        return 2
+    settings_mod.apply(settings)
+    log_path = configure_logging(settings.get("log_level", "INFO"), log_file_from(settings))
     try:
-        server = create_server(build_planner())
-    except OSError as exc:
-        print(f"Could not start the Aegis bridge on 127.0.0.1:8765 ({exc}). "
-              "Is another Aegis instance already running?")
-        sys.exit(1)
-    server_thread = threading.Thread(target=server.serve_forever, daemon=True)
-    server_thread.start()
-    print("Aegis bridge online at http://127.0.0.1:8765")
+        embodiment = load_embodiment(embodiment_name or settings.get("embodiment"))
+    except ValueError as exc:
+        print(f"Can't load embodiment: {exc}")
+        return 2
+    if force_cli:
+        embodiment.ui = "cli"
+    if no_godot:
+        embodiment.settings["launch_godot"] = False   # web UI at /ui/ only
+    lines = None
+    if script:
+        lines = Path(script).read_text(encoding="utf-8").splitlines()
 
-    godot_exe = _find_godot()
-    if godot_exe is None:
-        print("Godot was not found. Open godot_ui/project.godot manually. "
-              "Press Ctrl+C to stop the bridge.")
-        try:
-            while server_thread.is_alive():
-                server_thread.join(timeout=0.5)
-        except KeyboardInterrupt:
-            pass
-        finally:
-            server.shutdown()
-            server.server_close()
-        return
-
+    print(f"Embodiment: {embodiment.name}{' (simulated)' if embodiment.simulated else ''} "
+          f"| capabilities: {', '.join(sorted(embodiment.capabilities())) or 'none'}")
+    log.info("starting: embodiment=%s ui=%s log=%s", embodiment.name, embodiment.ui, log_path)
+    if threading_is_main():
+        signal.signal(signal.SIGTERM, _sigterm_to_interrupt)
+    runtime.write_pid(embodiment.name, "headless" if lines is not None else embodiment.ui)
+    for problem in embodiment.start():
+        print(f"[hal] {problem}")
+    planner = None
     try:
-        # The UI authenticates to the bridge with this per-launch token.
-        env = {**os.environ, "AEGIS_BRIDGE_TOKEN": server.bridge.token}
-        subprocess.run(
-            [godot_exe, "--audio-driver", "Dummy", "--path", str(project_dir / "godot_ui")],
-            check=False,
-            env=env,
-        )
+        planner = build_planner(embodiment, str(settings.get("memory_path", "memory.json")))
+        make_ui(embodiment, lines).run(planner)
+    except KeyboardInterrupt:
+        print("\nshutting down.")
     finally:
-        server.shutdown()
+        if planner is not None:
+            planner.close()        # stops plugins and unloads local models
+        embodiment.stop()          # halts motion, then shuts devices down
+        runtime.clear_pid()
+        log.info("stopped cleanly")
+    return 0
 
 
-def _find_godot() -> str | None:
-    found = shutil.which("godot") or shutil.which("godot4")
-    if found:
-        return found
+def threading_is_main() -> bool:
+    import threading
+    return threading.current_thread() is threading.main_thread()
 
-    candidates = (
-        Path.home() / "AppData/Local/Godot/godot.exe",
-        Path.home() / "AppData/Local/Programs/Godot/godot.exe",
-        Path("C:/Program Files/Godot/godot.exe"),
-        Path("C:/Program Files (x86)/Godot/godot.exe"),
-    )
-    for candidate in candidates:
-        if candidate.exists():
-            return str(candidate)
 
-    downloads = Path.home() / "Downloads"
-    # Check directly in Downloads or nested folder builds
-    patterns = [
-        "Godot_v4.7*.exe/Godot_v4.7*_win64.exe",
-        "Godot_v4*.exe/Godot_v4*_win64.exe",
-        "Godot_v4*.exe/Godot_v4*.exe",
-        "Godot_v4*.exe",
-        "Godot*.exe",
-    ]
-    for pattern in patterns:
-        matches = sorted(downloads.glob(pattern), reverse=True)
-        for match in matches:
-            if match.is_file():
-                return str(match)
-    return None
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Start Aegis.")
+    parser.add_argument("--embodiment", "-e", help="profile name in embodiments/ or a .yaml path")
+    parser.add_argument("--cli", action="store_true", help="use the terminal instead of the UI")
+    parser.add_argument("--no-godot", action="store_true",
+                        help="don't launch the Godot UI; use the web UI link instead")
+    parser.add_argument("--script", help="run these lines headless (one utterance per line)")
+    parser.add_argument("--list-embodiments", action="store_true")
+    args = parser.parse_args(argv)
+    if args.list_embodiments:
+        print("\n".join(available_profiles()))
+        return 0
+    return run(args.embodiment, force_cli=args.cli, script=args.script, no_godot=args.no_godot)
 
 
 if __name__ == "__main__":
-    if "--cli" in sys.argv:
-        main()
-    else:
-        ui_main()
+    sys.exit(main())

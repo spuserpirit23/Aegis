@@ -1,0 +1,21 @@
+# Smart Home Agent: a voice speaker that controls home devices through Home
+# Assistant (plugins/builtin/smart_home.py). Needs HOME_ASSISTANT_TOKEN in .env
+# and the devices listed in allowed_entities; without the token the plugin
+# reports a configuration error and Aegis still runs as a voice assistant.
+name: smart_home
+ui: cli
+voice:
+  input: google
+  output: auto
+actuators: {}
+sensors: {}
+plugins:
+  smart_home:
+    enabled: true
+    settings:
+      base_url: http://homeassistant.local:8123
+      allowed_entities: []       # e.g. [light.living_room, switch.kettle]
+self_description: >
+  A smart home voice agent. It can switch the home devices it has been
+  allowed to control, through Home Assistant, and report their state. It has
+  no body and cannot move.

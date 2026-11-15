@@ -1,0 +1,30 @@
+# Aegis Rover, in simulation: a wheeled base in a simulated room.
+# For the real rover, change actuators.motion to:
+#     motion: {type: serial, port: /dev/ttyUSB0, baudrate: 115200}
+# and update self_description so Aegis describes the real body.
+name: rover
+ui: cli
+voice:
+  input: none                    # type to talk; set "google" with a microphone attached
+  output: {type: simulated, echo: true}   # prints what it would say; "espeak" on a Pi
+actuators:
+  motion: simulated
+sensors:
+  front_distance: sim_distance
+  bumper: sim_bump
+  battery: sim_battery
+world:
+  room_cm: [400, 300]
+  start: {x: 200, y: 60, heading: 0}       # facing north (+y)
+  obstacles:
+    - {name: chair, x: 200, y: 180, radius: 25}
+    - {name: box, x: 320, y: 220, radius: 20}
+plugins:
+  robot:
+    enabled: true
+    settings: {confirm_motion: false, max_distance_cm: 150}
+self_description: >
+  A SIMULATED wheeled rover in a simulated 4 m by 3 m room. It can drive
+  forward and back, turn in place, and read a front distance sensor, a bump
+  sensor and a battery gauge, but all of this happens in a simulation and
+  nothing physical moves. Say so when describing the body.

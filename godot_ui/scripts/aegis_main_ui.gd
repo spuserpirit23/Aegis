@@ -1,36 +1,65 @@
 extends Control
 class_name AegisMainUI
 
+## Main dashboard. Every indicator here is driven by something the bridge
+## measured (see aegis_bridge.py: state(), health(), listen_state()); when the
+## bridge is unreachable the indicators say so instead of keeping old values.
+
 const BRIDGE_URL := "http://127.0.0.1:8765"
 const POLL_INTERVAL := 0.35
 const MODULE_POLL_INTERVAL := 0.6
-const LISTEN_POLL_INTERVAL := 0.35
+const LISTEN_POLL_INTERVAL := 0.12   # fast enough for a responsive input meter
+const MODULE_STALE_AFTER_S := 2.5
+const WAVE_BAR_COUNT := 16
 
-# State
+const GREEN := "#4ade80"
+const AMBER := "#fbbf24"
+const RED := "#f87171"
+const MUTED := "#94a3b8"
+
+# Bridge state (last successful /state)
 var current_plugin := "CONVERSATION"
-var status := "ready"
-var emotion := "NEUTRAL"
+var status := "offline"
+var emotion_tendency := "neutral"
+var face_expression := "NEUTRAL"
+var engine_intensity := 0.0
 var trust_score := 0
 var trust_level_str := "LOW"
 var active_user := "Guest"
-var reply_text := "Welcome to Aegis. How can I assist you today?"
-var is_speaking := false
-var is_listening := false
+var reply_text := ""
+var _bridge_online := false
+var _bridge_latency_ms := -1
+var _health: Dictionary = {}
+var _model: Dictionary = {}
 
-# Animation variables
-var _time := 0.0
-var _poll_timer := 0.0
-var _module_poll_timer := 0.0
-var _avatar_base_y := 0.0
-var _wave_bars_left: Array[Control] = []
-var _wave_bars_right: Array[Control] = []
-
-# HTTP requests — separate clients to prevent blocking
-var _http: HTTPRequest
-var _http_voice: HTTPRequest
-var _http_module: HTTPRequest
+# Voice input state
+var is_listening := false        # capture requested or running
+var _listen_phase := "idle"      # idle | starting | listening | transcribing
+var _input_level := 0.0          # measured mic level (0..1), smoothed
+var _input_level_target := 0.0
+var _speech_detected := false
+var _listen_elapsed := 0.0
+var _listen_timeout := 6.0
+var _cancel_requested := false   # cancel to send once the listen client is free
 var _pending_voice_request := ""
 var _listen_poll_timer := 0.0
+
+# Timers / animation
+var _time := 0.0
+var _poll_timer := 0.0
+var _poll_sent_ms := 0
+var _module_poll_timer := 0.0
+var _module_last_ok_ms := 0
+var _module_last_failed := false
+var _wave_bars_left: Array[ColorRect] = []
+var _wave_bars_right: Array[ColorRect] = []
+
+# HTTP clients — one per concern so a slow request never blocks another
+var _http: HTTPRequest          # /state polling
+var _http_listen: HTTPRequest   # /listen, /listen_status, /listen_cancel
+var _http_post: HTTPRequest     # /respond, /voice_respond
+var _http_module: HTTPRequest   # plugin overlay data
+var _post_queue: Array = []     # [path, payload] waiting for _http_post
 
 # Bridge authentication (per-launch bearer token; see brain/bridge_auth.py)
 var _bridge_token := ""
@@ -43,8 +72,7 @@ var _typewriter_timer := 0.0
 var _typewriter_pending_send := false
 
 # Nodes
-@onready var avatar_rect: TextureRect = $CenterContainer/AvatarAnchor/Avatar
-@onready var avatar_anchor: Control = $CenterContainer/AvatarAnchor
+@onready var face: AegisFace = $CenterContainer/AvatarAnchor/Face
 @onready var captions_panel: PanelContainer = $CaptionsPanel
 @onready var captions_label: Label = $CaptionsPanel/VBox/CaptionsText
 @onready var input_line_edit: LineEdit = $CaptionsPanel/VBox/InputRow/InputContainer/HBox/LineEdit
@@ -61,14 +89,14 @@ var _typewriter_pending_send := false
 @onready var module_live_indicator: Label = $ModuleOverlay/VBox/Header/LiveIndicator
 @onready var status_indicator_top: Label = $TopHeader/SystemStatus
 @onready var status_indicator_left: Label = $LeftPanel/BottomStatus/VBox/OnlineLabel
-@onready var right_panel: PanelContainer = $RightPanel
-@onready var left_panel: Control = $LeftPanel
+@onready var health_label: RichTextLabel = $LeftPanel/BottomStatus/VBox/HealthLabel
 @onready var top_header: VBoxContainer = $TopHeader
 
 # Live Telemetry Badges
 @onready var emotion_badge: Label = $TopHeader/TelemetryBar/EmotionBadge
 @onready var trust_badge: Label = $TopHeader/TelemetryBar/TrustBadge
 @onready var user_badge: Label = $TopHeader/TelemetryBar/UserBadge
+@onready var model_badge: Label = $TopHeader/TelemetryBar/ModelBadge
 
 # Plugin buttons
 @onready var plugin_buttons := {
@@ -101,25 +129,20 @@ func _bridge_headers(json_body: bool = false) -> PackedStringArray:
 		headers.append("Content-Type: application/json")
 	return headers
 
+func _new_http(callback: Callable) -> HTTPRequest:
+	var client := HTTPRequest.new()
+	client.timeout = 10.0
+	add_child(client)
+	client.request_completed.connect(callback)
+	return client
+
 func _ready() -> void:
 	_load_bridge_token()
 
-	# Main state-polling HTTP client
-	_http = HTTPRequest.new()
-	add_child(_http)
-	_http.request_completed.connect(_on_http_completed)
-
-	# Voice HTTP client
-	_http_voice = HTTPRequest.new()
-	add_child(_http_voice)
-	_http_voice.request_completed.connect(_on_voice_http_completed)
-
-	# Module inspection HTTP client
-	_http_module = HTTPRequest.new()
-	add_child(_http_module)
-	_http_module.request_completed.connect(_on_module_http_completed)
-
-	_avatar_base_y = avatar_anchor.position.y
+	_http = _new_http(_on_http_completed)
+	_http_listen = _new_http(_on_listen_http_completed)
+	_http_post = _new_http(_on_post_http_completed)
+	_http_module = _new_http(_on_module_http_completed)
 
 	# Connect UI actions
 	input_line_edit.text_submitted.connect(_on_input_submitted)
@@ -147,6 +170,7 @@ func _ready() -> void:
 	_select_plugin("CONVERSATION")
 	_init_waveform_bars()
 	_update_clock()
+	_render_offline("CONNECTING")
 	_poll_bridge()
 
 func _notification(what: int) -> void:
@@ -157,25 +181,25 @@ func _on_window_resized() -> void:
 	if is_node_ready():
 		_apply_responsive_layout(get_viewport_rect().size)
 
+func _input(event: InputEvent) -> void:
+	# Esc cancels voice capture from anywhere, including while typing.
+	if is_listening and event.is_action_pressed("ui_cancel"):
+		_cancel_listening()
+		get_viewport().set_input_as_handled()
+
 # ═══════════════════════════════════════════════════
 #  RESPONSIVE UI LAYOUT
 # ═══════════════════════════════════════════════════
 func _apply_responsive_layout(win_size: Vector2) -> void:
-	if not is_inside_tree() or right_panel == null or captions_panel == null or module_overlay == null or top_header == null:
+	if not is_inside_tree() or captions_panel == null or module_overlay == null or top_header == null:
 		return
 
 	var w := win_size.x
 	var h := win_size.y
 
-	# Responsive RightPanel: auto-hide on smaller screens to prevent collision
-	if w < 1120.0:
-		right_panel.visible = false
-	else:
-		right_panel.visible = (current_plugin == "CONVERSATION")
-
-	# Responsive CaptionsPanel: dynamically size between left and right elements
+	# CaptionsPanel: centred in the space right of the plugin column
 	var left_clearance := 168.0
-	var right_clearance := 315.0 if right_panel.visible else 30.0
+	var right_clearance := 30.0
 	var avail_w := w - left_clearance - right_clearance
 	var target_w := clampf(avail_w, 360.0, 780.0)
 
@@ -193,7 +217,7 @@ func _apply_responsive_layout(win_size: Vector2) -> void:
 	module_overlay.offset_bottom = overlay_h * 0.5
 
 	# Keep TopHeader nicely framed
-	var header_half_w := minf(340.0, w * 0.45)
+	var header_half_w := minf(380.0, w * 0.45)
 	top_header.offset_left = -header_half_w
 	top_header.offset_right = header_half_w
 
@@ -206,10 +230,10 @@ func _process(delta: float) -> void:
 		_poll_timer = 0.0
 		_poll_bridge()
 
-	# While listening, poll /listen_status periodically
-	if is_listening:
+	# While listening, poll /listen_status for phase and the measured input level
+	if is_listening and _listen_phase != "starting":
 		_listen_poll_timer += delta
-		if _listen_poll_timer >= LISTEN_POLL_INTERVAL and _http_voice.get_http_client_status() == HTTPClient.STATUS_DISCONNECTED and _pending_voice_request == "":
+		if _listen_poll_timer >= LISTEN_POLL_INTERVAL and _listen_client_free():
 			_listen_poll_timer = 0.0
 			_poll_listen_status()
 
@@ -219,6 +243,7 @@ func _process(delta: float) -> void:
 		if _module_poll_timer >= MODULE_POLL_INTERVAL and _http_module.get_http_client_status() == HTTPClient.STATUS_DISCONNECTED:
 			_module_poll_timer = 0.0
 			_poll_module_endpoint(current_plugin)
+		_update_live_indicator()
 
 	# Typewriter effect for speech-to-text dictation
 	if _is_typewriting:
@@ -237,47 +262,41 @@ func _process(delta: float) -> void:
 					_typewriter_pending_send = false
 					_finish_speech_respond(_typewriter_text)
 
-	_update_avatar_bobbing()
+	if is_listening and _listen_phase == "listening":
+		_listen_elapsed += delta  # interpolate between bridge-reported values
+		_update_listening_status_text()
+
+	_input_level = lerpf(_input_level, _input_level_target, 1.0 - exp(-14.0 * delta))
 	_update_waveform_bars(delta)
+	_update_mic_button()
 	_update_clock()
 
 # ═══════════════════════════════════════════════════
-#  AVATAR ANIMATION & EMOTION MODULATION
+#  TELEMETRY: BADGES, HEALTH, MODEL
 # ═══════════════════════════════════════════════════
-func _update_avatar_bobbing() -> void:
-	var offset = sin(_time * 1.8) * 4.0
-	if status == "speaking":
-		offset = sin(_time * 3.5) * 5.0
-	avatar_anchor.position.y = _avatar_base_y + offset
-
-func _update_emotion_aesthetics() -> void:
-	# Modulate avatar and badge colors based on live emotion
-	var badge_col := Color(0.75, 0.45, 1.0)
-	var tint_col := Color(1.0, 1.0, 1.0)
-
-	match emotion:
+func _expression_color(expression: String) -> Color:
+	match expression:
 		"HAPPY":
-			badge_col = Color(0.95, 0.82, 0.25)
-			tint_col = Color(1.04, 1.02, 0.96)
+			return Color(0.95, 0.82, 0.25)
 		"THINKING":
-			badge_col = Color(0.25, 0.85, 1.0)
-			tint_col = Color(0.94, 0.98, 1.05)
+			return Color(0.25, 0.85, 1.0)
 		"CONCERNED":
-			badge_col = Color(1.0, 0.45, 0.45)
-			tint_col = Color(1.05, 0.94, 0.94)
-		"ANGRY":
-			badge_col = Color(1.0, 0.3, 0.3)
-			tint_col = Color(1.06, 0.9, 0.9)
+			return Color(0.98, 0.55, 0.7)
+		"CONFUSED":
+			return Color(0.42, 1.0, 0.78)
 		"SURPRISED":
-			badge_col = Color(1.0, 0.65, 0.2)
-			tint_col = Color(1.04, 1.0, 0.94)
+			return Color(1.0, 0.65, 0.2)
+		"SAD":
+			return Color(0.45, 0.6, 1.0)
+		"ANGRY":
+			return Color(1.0, 0.3, 0.3)
 		_:
-			badge_col = Color(0.75, 0.45, 1.0)
-			tint_col = Color(1.0, 1.0, 1.0)
+			return Color(0.75, 0.45, 1.0)
 
-	emotion_badge.text = "EMOTION: " + emotion
-	emotion_badge.add_theme_color_override("font_color", badge_col)
-	avatar_rect.modulate = tint_col
+func _update_badges() -> void:
+	emotion_badge.text = "EMOTION: %s (%.2f)" % [emotion_tendency.to_upper(), engine_intensity]
+	emotion_badge.tooltip_text = "Aegis's regulated response tendency from the emotion engine; the face shows %s" % face_expression
+	emotion_badge.add_theme_color_override("font_color", _expression_color(face_expression))
 
 	trust_badge.text = "TRUST: %s (%d/100)" % [trust_level_str, trust_score]
 	if trust_level_str == "HIGH":
@@ -288,42 +307,161 @@ func _update_emotion_aesthetics() -> void:
 		trust_badge.add_theme_color_override("font_color", Color(1.0, 0.55, 0.35))
 
 	user_badge.text = "IDENTITY: " + active_user.to_upper()
+	_update_model_badge()
+
+func _update_model_badge() -> void:
+	var llm: Dictionary = _health.get("llm", {})
+	var llm_status := str(llm.get("status", "UNKNOWN"))
+	var model_name := str(_model.get("model", "?"))
+	var label := ""
+	if not bool(_model.get("configured", false)):
+		label = "MODEL: OFFLINE REPLIES"
+	elif llm_status.begins_with("ERROR"):
+		label = "MODEL: %s (FALLBACK)" % model_name
+	else:
+		label = "MODEL: %s" % model_name
+	model_badge.text = label
+	model_badge.add_theme_color_override("font_color", Color(_status_color(llm_status)))
+	var source := str(_model.get("last_reply_source", ""))
+	model_badge.tooltip_text = "%s %s — %s\nLast reply from: %s" % [
+		str(_model.get("provider", "?")), model_name, str(llm.get("detail", llm_status)),
+		source if source != "" and source != "<null>" else "(no reply yet)"]
+
+func _status_color(st: String) -> String:
+	var s := st.to_upper()
+	if s in ["OK", "ONLINE", "READY", "CONNECTED", "ENABLED"]:
+		return GREEN
+	if s.begins_with("CONFIGURED") or s in ["UNTESTED", "NOT SEEN", "STALE", "CHECKING", "NOT CONFIGURED"]:
+		return AMBER
+	return RED
+
+func _health_row(label: String, key: String) -> String:
+	var entry: Dictionary = _health.get(key, {})
+	var st := str(entry.get("status", "UNKNOWN"))
+	var short := st.split(" (")[0]
+	return "[color=%s]●[/color] [color=#cbd5e1]%s[/color] [color=%s]%s[/color]" % [
+		_status_color(st), label, _status_color(st), short]
+
+func _render_health() -> void:
+	health_label.text = "\n".join([
+		_health_row("LLM", "llm"),
+		_health_row("MIC", "stt"),
+		_health_row("VOICE", "tts"),
+	])
+	var details := PackedStringArray()
+	for pair in [["LLM", "llm"], ["Microphone", "stt"], ["Voice output", "tts"]]:
+		var entry: Dictionary = _health.get(pair[1], {})
+		details.append("%s: %s — %s" % [pair[0], str(entry.get("status", "?")), str(entry.get("detail", ""))])
+	health_label.tooltip_text = "\n".join(details)
+
+	# Overall: online only says the bridge answered; name what is degraded.
+	var degraded := PackedStringArray()
+	var llm_st := str(_health.get("llm", {}).get("status", ""))
+	if llm_st.begins_with("ERROR"):
+		degraded.append("LLM ERROR")
+	elif llm_st == "NOT CONFIGURED":
+		degraded.append("OFFLINE REPLIES")
+	if str(_health.get("stt", {}).get("status", "")) == "UNAVAILABLE":
+		degraded.append("NO MIC")
+	if str(_health.get("tts", {}).get("status", "")) in ["ERROR", "UNAVAILABLE", "NO_VOICE"]:
+		degraded.append("NO VOICE")
+
+	if degraded.is_empty():
+		status_indicator_top.text = "● SYSTEM ONLINE ●"
+		_set_label_color(status_indicator_top, Color(GREEN))
+	else:
+		status_indicator_top.text = "● ONLINE · %s ●" % " · ".join(degraded)
+		_set_label_color(status_indicator_top, Color(AMBER))
+	status_indicator_top.tooltip_text = health_label.tooltip_text
+
+	status_indicator_left.text = "● BRIDGE %d ms" % _bridge_latency_ms if _bridge_latency_ms >= 0 else "● BRIDGE ONLINE"
+	_set_label_color(status_indicator_left, Color(GREEN))
+	status_indicator_left.tooltip_text = "Round trip of the last /state poll"
+
+func _set_label_color(label: Label, color: Color) -> void:
+	label.modulate = Color.WHITE
+	label.add_theme_color_override("font_color", color)
+
+func _render_offline(reason: String) -> void:
+	_bridge_online = false
+	_health = {}
+	var auth := reason == "AUTH"
+	var col := Color(AMBER) if auth or reason == "CONNECTING" else Color(RED)
+	status_indicator_top.text = "● BRIDGE AUTH ERROR ●" if auth else ("● CONNECTING ●" if reason == "CONNECTING" else "● SYSTEM OFFLINE ●")
+	_set_label_color(status_indicator_top, col)
+	status_indicator_top.tooltip_text = "The Aegis bridge (aegis_bridge.py) is not answering"
+	status_indicator_left.text = "● BRIDGE AUTH ERROR" if auth else ("● CONNECTING" if reason == "CONNECTING" else "● BRIDGE OFFLINE")
+	_set_label_color(status_indicator_left, col)
+	health_label.text = "[color=%s]subsystems unknown while the bridge is %s[/color]" % [MUTED, "rejecting the token" if auth else "unreachable"]
+	health_label.tooltip_text = ""
+	model_badge.text = "MODEL: --"
+	model_badge.add_theme_color_override("font_color", Color(MUTED))
+	trust_badge.text = "TRUST: --"
+	emotion_badge.text = "EMOTION: --"
+	if reason != "CONNECTING":
+		status_text_bottom.text = "BRIDGE TOKEN REJECTED" if auth else "AEGIS IS OFFLINE (START THE BRIDGE)"
+	if is_listening:
+		_reset_listening_ui()
+	face.apply_offline()
 
 # ═══════════════════════════════════════════════════
-#  WAVEFORM EQUALIZER
+#  WAVEFORM: MEASURED MIC LEVEL / STATE
 # ═══════════════════════════════════════════════════
 func _init_waveform_bars() -> void:
-	for i in range(16):
-		var bar_l := ColorRect.new()
-		bar_l.custom_minimum_size = Vector2(2, 10)
-		bar_l.color = Color(0.65, 0.35, 0.95, 0.75)
-		wave_left_container.add_child(bar_l)
-		_wave_bars_left.append(bar_l)
+	for i in range(WAVE_BAR_COUNT):
+		_wave_bars_left.append(_new_wave_bar(wave_left_container))
+		_wave_bars_right.append(_new_wave_bar(wave_right_container))
 
-		var bar_r := ColorRect.new()
-		bar_r.custom_minimum_size = Vector2(2, 10)
-		bar_r.color = Color(0.65, 0.35, 0.95, 0.75)
-		wave_right_container.add_child(bar_r)
-		_wave_bars_right.append(bar_r)
+func _new_wave_bar(container: HBoxContainer) -> ColorRect:
+	var bar := ColorRect.new()
+	bar.custom_minimum_size = Vector2(2, 3)
+	bar.color = Color(0.65, 0.35, 0.95, 0.75)
+	# Without this the container stretches every bar to the tallest one.
+	bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	container.add_child(bar)
+	return bar
 
 func _update_waveform_bars(_delta: float) -> void:
-	var active = (status == "speaking" or status == "thinking" or is_listening)
-	var speed = 7.0 if status == "speaking" else (5.5 if is_listening else 3.5)
-	var count = _wave_bars_left.size()
+	# Listening: bar height is the measured microphone level, so the user can
+	# see whether they are being heard. Speaking/thinking: a state animation
+	# (speech output audio is not exposed). Idle/offline: flat.
+	var col := Color(0.65, 0.35, 0.95, 0.75)
+	var mode := "idle"
+	if not _bridge_online:
+		mode = "offline"
+		col = Color(0.45, 0.4, 0.5, 0.5)
+	elif is_listening and _listen_phase == "listening":
+		mode = "mic"
+		col = Color(0.3, 0.92, 0.55, 0.9) if _speech_detected else Color(0.55, 0.8, 1.0, 0.85)
+	elif _listen_phase == "transcribing" or status == "transcribing":
+		mode = "sweep"
+		col = Color(0.25, 0.85, 1.0, 0.8)
+	elif status == "speaking":
+		mode = "speak"
+	elif status == "thinking":
+		mode = "sweep"
 
-	for i in range(count):
-		var curve_factor: float = sin(float(i + 1) / float(count + 1) * PI)
-		var base_h: float = 3.0 + curve_factor * 10.0
-		var dynamic_h: float
-		if active:
-			var wave_val = (sin(_time * speed + i * 0.8) * 0.5 + 0.5)
-			dynamic_h = base_h + wave_val * 12.0 * curve_factor
-		else:
-			var gentle_pulse = (sin(_time * 1.5 + i * 0.3) * 0.5 + 0.5)
-			dynamic_h = base_h + gentle_pulse * 3.0 * curve_factor
-
-		_wave_bars_left[i].custom_minimum_size.y = dynamic_h
-		_wave_bars_right[i].custom_minimum_size.y = dynamic_h
+	for i in range(WAVE_BAR_COUNT):
+		var curve: float = sin(float(i + 1) / float(WAVE_BAR_COUNT + 1) * PI)
+		var h := 3.0
+		match mode:
+			"mic":
+				# Small per-bar texture so a steady level doesn't look frozen.
+				var texture := 0.75 + 0.25 * sin(_time * 11.0 + i * 1.7)
+				h = 3.0 + _input_level * 24.0 * curve * texture
+			"speak":
+				h = 3.0 + curve * (8.0 + (sin(_time * 7.0 + i * 0.8) * 0.5 + 0.5) * 12.0)
+			"sweep":
+				var pos := fmod(_time * 1.2, 1.0) * float(WAVE_BAR_COUNT)
+				h = 3.0 + 10.0 * maxf(0.0, 1.0 - absf(float(i) - pos) / 3.0)
+			"idle":
+				h = 3.0 + curve * 2.0
+			_:
+				h = 2.0
+		_wave_bars_left[WAVE_BAR_COUNT - 1 - i].custom_minimum_size.y = h
+		_wave_bars_right[i].custom_minimum_size.y = h
+		_wave_bars_left[WAVE_BAR_COUNT - 1 - i].color = col
+		_wave_bars_right[i].color = col
 
 # ═══════════════════════════════════════════════════
 #  CLOCK
@@ -386,6 +524,9 @@ func _select_plugin(plugin_name: String) -> void:
 	if plugin_name != "CONVERSATION":
 		module_title.text = plugin_name
 		module_overlay.visible = true
+		module_content.text = "[color=%s]Loading %s...[/color]" % [MUTED, plugin_name.to_lower()]
+		_module_last_ok_ms = 0
+		_module_last_failed = false
 		_poll_module_endpoint(plugin_name)
 	else:
 		module_overlay.visible = false
@@ -395,6 +536,18 @@ func _select_plugin(plugin_name: String) -> void:
 func _close_module_overlay() -> void:
 	module_overlay.visible = false
 	_select_plugin("CONVERSATION")
+
+func _update_live_indicator() -> void:
+	var age := (Time.get_ticks_msec() - _module_last_ok_ms) / 1000.0
+	if _module_last_ok_ms > 0 and age <= MODULE_STALE_AFTER_S and not _module_last_failed:
+		module_live_indicator.text = "● LIVE"
+		module_live_indicator.add_theme_color_override("font_color", Color(GREEN))
+	elif _module_last_ok_ms > 0:
+		module_live_indicator.text = "● STALE %ds" % int(age)
+		module_live_indicator.add_theme_color_override("font_color", Color(AMBER))
+	else:
+		module_live_indicator.text = "● NO DATA" if _module_last_failed else "● LOADING"
+		module_live_indicator.add_theme_color_override("font_color", Color(RED if _module_last_failed else MUTED))
 
 func _poll_module_endpoint(plugin_name: String) -> void:
 	if _http_module.get_http_client_status() != HTTPClient.STATUS_DISCONNECTED:
@@ -423,12 +576,17 @@ func _poll_module_endpoint(plugin_name: String) -> void:
 
 func _on_module_http_completed(_result: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
 	if response_code != 200:
-		module_content.text = "[color=#f87171]Failed to fetch live telemetry from bridge (%d). Ensure Aegis bridge is running.[/color]" % response_code
+		_module_last_failed = true
+		if _module_last_ok_ms == 0:
+			module_content.text = "[color=%s]Failed to fetch live data from the bridge (%d). Ensure the Aegis bridge is running.[/color]" % [RED, response_code]
 		return
 
 	var parsed = JSON.parse_string(body.get_string_from_utf8())
 	if typeof(parsed) != TYPE_DICTIONARY:
+		_module_last_failed = true
 		return
+	_module_last_failed = false
+	_module_last_ok_ms = Time.get_ticks_msec()
 
 	match current_plugin:
 		"MEMORY":
@@ -446,12 +604,16 @@ func _on_module_http_completed(_result: int, response_code: int, _headers: Packe
 		"SETTINGS":
 			_render_settings_view(parsed)
 
+func _s(value, fallback := "") -> String:
+	# JSON null arrives as null; never print "<null>".
+	return fallback if value == null else str(value)
+
 func _render_memory_view(data: Dictionary) -> void:
-	var active_u: String = data.get("active_user", "Unknown")
+	var active_u := _s(data.get("active_user"), "Unknown")
 	var known_users: Array = data.get("known_users", [])
 	var facts: Dictionary = data.get("facts", {})
 	var turns: Array = data.get("recent_turns", [])
-	var storage_file: String = data.get("storage_file", "memory.json")
+	var storage_file := _s(data.get("storage_file"), "memory.json")
 
 	var bb := "[b][color=#c084fc]MEMORY SUBSYSTEM (MULTI-USER PERSISTENCE)[/color][/b]\n"
 	bb += "• [color=#38bdf8]Active User:[/color] [b]%s[/b]  |  [color=#38bdf8]Storage Path:[/color] %s\n" % [active_u, storage_file.get_file()]
@@ -470,31 +632,23 @@ func _render_memory_view(data: Dictionary) -> void:
 		bb += "  [color=#94a3b8](No turns in active context)[/color]\n"
 	else:
 		for t in turns:
-			var role: String = t.get("role", "")
-			var content: String = t.get("content", "")
+			var role := _s(t.get("role"))
+			var content := _s(t.get("content"))
 			if role == "user":
 				bb += "[color=#4ade80]You:[/color] %s\n" % content
 			else:
 				bb += "[color=#c084fc]Aegis:[/color] %s\n" % content
 	module_content.text = bb
 
-func _status_color(status: String) -> String:
-	var s := status.to_upper()
-	if s in ["OK", "ONLINE", "READY", "CONNECTED", "ENABLED"]:
-		return "#4ade80"
-	if s.begins_with("CONFIGURED") or s in ["UNTESTED", "NOT SEEN", "STALE"]:
-		return "#fbbf24"
-	return "#f87171"
-
 func _render_trust_view(data: Dictionary) -> void:
-	var u: String = data.get("user", "Unknown")
-	var lvl: String = data.get("trust_level", "LOW")
+	var u := _s(data.get("user"), "Unknown")
+	var lvl := _s(data.get("trust_level"), "LOW")
 	var score: int = int(data.get("score", 0))
 	var scaled: int = int(data.get("scaled_score", 0))
 	var is_guest: bool = data.get("is_guest", true)
 	var pts: Dictionary = data.get("points_breakdown", {})
-	var basis: String = data.get("identity_basis", "unknown")
-	var reason: String = data.get("reason", "")
+	var basis := _s(data.get("identity_basis"), "unknown")
+	var reason := _s(data.get("reason"))
 	var allowed: Array = data.get("allowed_skills", [])
 
 	var lvl_color := "#4ade80" if lvl == "HIGH" else ("#38bdf8" if lvl == "MEDIUM" else "#fb923c")
@@ -515,17 +669,19 @@ func _render_trust_view(data: Dictionary) -> void:
 	module_content.text = bb
 
 func _render_emotion_view(data: Dictionary) -> void:
-	var emot: String = data.get("emotion", "NEUTRAL")
-	var valence: String = data.get("valence", "NEUTRAL")
-	var last_input: String = data.get("last_user_input", "")
+	var emot := _s(data.get("emotion"), "NEUTRAL")
+	var valence := _s(data.get("valence"), "NEUTRAL")
+	var last_input := _s(data.get("last_user_input"))
 	var intensity: float = float(data.get("intensity", 0.0))
 	var confidence: float = float(data.get("confidence", 0.0))
-	var provider = data.get("provider", null)
+	var user_emotion := _s(data.get("user_emotion"), "(not observed yet)")
 
 	var bb := "[b][color=#e879f9]EMOTION STATE[/color][/b]\n"
 	bb += "• [color=#94a3b8]Aegis tendency:[/color] [b][color=#c084fc]%s[/color][/b] (intensity %.2f, confidence %.2f)\n" % [emot, intensity, confidence]
+	bb += "• [color=#94a3b8]Face shows:[/color] [b]%s[/b]\n" % face_expression
 	bb += "• [color=#94a3b8]Valence:[/color] [b]%s[/b] (%.2f)\n" % [valence, float(data.get("valence_score", 0.0))]
-	bb += "• [color=#94a3b8]Provider:[/color] %s\n\n" % (str(provider) if provider != null else "unknown")
+	bb += "• [color=#94a3b8]Observed in user this turn:[/color] %s\n" % user_emotion
+	bb += "• [color=#94a3b8]Provider:[/color] %s\n\n" % _s(data.get("provider"), "unknown")
 
 	bb += "[b][color=#e879f9]LAST APPRAISED INPUT:[/color][/b]\n"
 	if last_input.is_empty():
@@ -535,49 +691,55 @@ func _render_emotion_view(data: Dictionary) -> void:
 	module_content.text = bb
 
 func _render_analytics_view(data: Dictionary) -> void:
-	var uptime: String = data.get("uptime_formatted", "00:00:00")
+	var uptime := _s(data.get("uptime_formatted"), "00:00:00")
 	var reqs: int = int(data.get("total_requests", 0))
 	var failed: int = int(data.get("failed_requests", 0))
-	var last_error: String = data.get("last_error", "")
+	var last_error := _s(data.get("last_error"))
 	var lat: float = float(data.get("last_latency_ms", 0.0))
 	var turns: int = int(data.get("total_turns", 0))
 	var facts: int = int(data.get("total_facts_stored", 0))
-	var model: String = data.get("model", "unknown")
-	var fallback: bool = data.get("fallback_mode", false)
+	var llm: Dictionary = data.get("llm", {})
 
 	var bb := "[b][color=#4ade80]RUNTIME ANALYTICS[/color][/b]\n"
 	bb += "• [color=#94a3b8]Uptime:[/color] [b]%s[/b]\n" % uptime
-	bb += "• [color=#94a3b8]LLM:[/color] %s %s\n\n" % [model, ("[color=#fbbf24](not configured: fallback replies)[/color]" if fallback else "")]
+	bb += "• [color=#94a3b8]LLM:[/color] %s %s" % [_s(llm.get("provider"), "?"), _s(llm.get("model"), "?")]
+	if not bool(llm.get("configured", false)):
+		bb += " [color=#fbbf24](no %s: offline replies)[/color]" % _s(llm.get("api_key_env"), "API key")
+	bb += "\n  [color=#94a3b8]Model replies: %d · last reply from: %s[/color]\n\n" % [
+		int(llm.get("model_replies", 0)), _s(llm.get("last_reply_source"), "(none yet)")]
 
 	bb += "[b][color=#4ade80]REQUESTS:[/color][/b]\n"
-	bb += "  • Processed: [b]%d[/b]  |  Failed: [b][color=%s]%d[/color][/b]\n" % [reqs, ("#f87171" if failed > 0 else "#4ade80"), failed]
+	bb += "  • Processed: [b]%d[/b]  |  Failed: [b][color=%s]%d[/color][/b]\n" % [reqs, (RED if failed > 0 else GREEN), failed]
 	if not last_error.is_empty():
 		bb += "  • Last error: [color=#f87171]%s[/color]\n" % last_error
 	bb += "  • Last latency: [b][color=#38bdf8]%.1f ms[/color][/b]\n" % lat
+	bb += "  • Bridge round trip (UI poll): [b]%s[/b]\n" % ("%d ms" % _bridge_latency_ms if _bridge_latency_ms >= 0 else "n/a")
 	bb += "  • Stored dialogue turns: [b]%d[/b]\n" % turns
 	bb += "  • Stored facts: [b]%d[/b]" % facts
 	module_content.text = bb
 
 func _render_integrations_view(data: Dictionary) -> void:
 	var bridge: Dictionary = data.get("python_bridge", {})
-	var gemini: Dictionary = data.get("gemini_api", {})
+	var llm: Dictionary = data.get("llm", {})
 	var stt: Dictionary = data.get("speech_stt", {})
 	var tts: Dictionary = data.get("speech_tts", {})
 	var godot: Dictionary = data.get("godot_frontend", {})
 	var skills: Dictionary = data.get("skills", {})
 
 	var bb := "[b][color=#f472b6]SUBSYSTEM STATUS[/color][/b]\n\n"
-	var b_status: String = bridge.get("status", "UNKNOWN")
-	bb += "• [color=#38bdf8]Python bridge:[/color] [color=%s]%s[/color] (%s)\n" % [_status_color(b_status), b_status, bridge.get("endpoint", "")]
-	var g_status: String = gemini.get("status", "UNKNOWN")
-	bb += "• [color=#38bdf8]Gemini:[/color] [color=%s]%s[/color] (%s)\n" % [_status_color(g_status), g_status, gemini.get("model", "")]
-	if not str(gemini.get("last_error", "")).is_empty():
-		bb += "  [color=#f87171]%s[/color]\n" % gemini.get("last_error", "")
-	var s_status: String = stt.get("status", "UNKNOWN")
-	bb += "• [color=#38bdf8]Speech-to-text:[/color] [color=%s]%s[/color]\n  [color=#94a3b8]%s[/color]\n" % [_status_color(s_status), s_status, stt.get("detail", "")]
-	var t_status: String = tts.get("status", "UNKNOWN")
-	bb += "• [color=#38bdf8]Text-to-speech:[/color] [color=%s]%s[/color] (%s)\n  [color=#94a3b8]%s[/color]\n" % [_status_color(t_status), t_status, tts.get("engine", ""), tts.get("detail", "")]
-	var u_status: String = godot.get("status", "UNKNOWN")
+	var b_status := _s(bridge.get("status"), "UNKNOWN")
+	bb += "• [color=#38bdf8]Python bridge:[/color] [color=%s]%s[/color] (%s)\n" % [_status_color(b_status), b_status, _s(bridge.get("endpoint"))]
+	var l_status := _s(llm.get("status"), "UNKNOWN")
+	bb += "• [color=#38bdf8]LLM (%s):[/color] [color=%s]%s[/color] — %s\n" % [_s(llm.get("provider"), "?"), _status_color(l_status), l_status, _s(llm.get("model"))]
+	bb += "  [color=#94a3b8]model from %s · reply chain: %s · %s[/color]\n" % [
+		_s(llm.get("model_source"), "?"), " → ".join(llm.get("backends", [])), _s(llm.get("detail"))]
+	if not _s(llm.get("last_error")).is_empty():
+		bb += "  [color=#f87171]%s[/color]\n" % _s(llm.get("last_error"))
+	var s_status := _s(stt.get("status"), "UNKNOWN")
+	bb += "• [color=#38bdf8]Speech-to-text:[/color] [color=%s]%s[/color] (%s)\n  [color=#94a3b8]%s[/color]\n" % [_status_color(s_status), s_status, _s(stt.get("locale")), _s(stt.get("detail"))]
+	var t_status := _s(tts.get("status"), "UNKNOWN")
+	bb += "• [color=#38bdf8]Text-to-speech:[/color] [color=%s]%s[/color] (%s)\n  [color=#94a3b8]%s[/color]\n" % [_status_color(t_status), t_status, _s(tts.get("engine")), _s(tts.get("detail"))]
+	var u_status := _s(godot.get("status"), "UNKNOWN")
 	bb += "• [color=#38bdf8]Godot frontend:[/color] [color=%s]%s[/color]\n" % [_status_color(u_status), u_status]
 	bb += "• [color=#38bdf8]Skills:[/color]\n"
 	for skill_name in skills:
@@ -586,15 +748,14 @@ func _render_integrations_view(data: Dictionary) -> void:
 	module_content.text = bb
 
 func _render_tools_view(data: Dictionary) -> void:
-	var skills: Array = data.get("registered_skills", [])
 	var tools_list: Array = data.get("tools", [])
 
-	var bb := "[b][color=#fb923c]AUTONOMOUS TOOL REGISTRY[/color][/b]\n"
-	bb += "Active function-calling schemas bound to Gemini Planner:\n\n"
+	var bb := "[b][color=#fb923c]TOOL REGISTRY[/color][/b]\n"
+	bb += "Function-calling schemas offered to the cloud model (%s):\n\n" % _s(_model.get("model"), "not connected")
 
 	for t in tools_list:
-		var fn_name: String = t.get("name", "")
-		var desc: String = t.get("description", "")
+		var fn_name := _s(t.get("name"))
+		var desc := _s(t.get("description"))
 		var params: Dictionary = t.get("parameters", {})
 		bb += "• [b][color=#fbbf24]%s[/color][/b]\n  %s\n" % [fn_name, desc]
 		if not params.is_empty():
@@ -610,68 +771,78 @@ func _render_tools_view(data: Dictionary) -> void:
 	module_content.text = bb
 
 func _render_settings_view(data: Dictionary) -> void:
-	var u: String = data.get("active_user", "Guest")
-	var b_url: String = data.get("bridge_url", BRIDGE_URL)
-	var model: String = data.get("model", "gemini-3.6-flash")
-	var poll_s: float = float(data.get("poll_interval_s", 0.35))
-	var theme_name: String = data.get("theme", "Neon Cyber Violet")
-	var tts_en: bool = data.get("tts_enabled", true)
-
-	var bb := "[b][color=#a78bfa]SYSTEM CONFIGURATION[/color][/b]\n\n"
-	bb += "• [color=#38bdf8]Active Identity Session:[/color] [b]%s[/b]\n" % u
-	bb += "• [color=#38bdf8]Bridge Endpoint:[/color] %s\n" % b_url
-	bb += "• [color=#38bdf8]Language Model:[/color] %s\n" % model
-	bb += "• [color=#38bdf8]Telemetry Polling Interval:[/color] %.2fs\n" % poll_s
-	bb += "• [color=#38bdf8]Interface Theme:[/color] %s\n" % theme_name
-	bb += "• [color=#38bdf8]Audio Speech (TTS):[/color] %s\n" % ("Enabled" if tts_en else "Disabled")
-	bb += "• [color=#38bdf8]Visual Mode:[/color] Responsive High-DPI Cybernetic Canvas"
+	var configured := bool(data.get("model_configured", false))
+	var bb := "[b][color=#a78bfa]SYSTEM CONFIGURATION[/color][/b] [color=#94a3b8](read-only, from the running bridge)[/color]\n\n"
+	bb += "• [color=#38bdf8]Active identity:[/color] [b]%s[/b]\n" % _s(data.get("active_user"), "Guest")
+	bb += "• [color=#38bdf8]Bridge endpoint:[/color] %s\n" % _s(data.get("bridge_url"), BRIDGE_URL)
+	bb += "• [color=#38bdf8]Language model:[/color] %s %s [color=#94a3b8](%s)[/color]\n" % [
+		_s(data.get("provider"), "?"), _s(data.get("model"), "?"), _s(data.get("model_source"), "?")]
+	if configured:
+		bb += "  [color=%s]API key present (%s)[/color]\n" % [GREEN, _s(data.get("api_key_env"))]
+	else:
+		bb += "  [color=%s]No %s set: replies come from the offline backend[/color]\n" % [AMBER, _s(data.get("api_key_env"), "API key")]
+	bb += "• [color=#38bdf8]Reply chain:[/color] %s\n" % " → ".join(data.get("reply_backends", []))
+	bb += "• [color=#38bdf8]Emotion provider:[/color] %s\n" % _s(data.get("emotion_provider"), "unknown")
+	bb += "• [color=#38bdf8]Conversation language:[/color] %s\n" % _s(data.get("language"), "(not detected yet)")
+	bb += "• [color=#38bdf8]Speech recognition:[/color] %s · waits %ss for speech · %ss phrase limit\n" % [
+		_s(data.get("stt_locale"), "?"), _s(data.get("stt_timeout_s"), "?"), _s(data.get("stt_phrase_limit_s"), "?")]
+	bb += "• [color=#38bdf8]Speech output:[/color] %s ([color=%s]%s[/color])\n" % [
+		_s(data.get("tts_engine"), "?"), _status_color(_s(data.get("tts_status"))), _s(data.get("tts_status"), "?")]
+	bb += "• [color=#38bdf8]UI poll interval:[/color] %.2fs (this client)" % POLL_INTERVAL
 	module_content.text = bb
 
 # ═══════════════════════════════════════════════════
 #  BRIDGE POLLING (state)
 # ═══════════════════════════════════════════════════
 func _poll_bridge() -> void:
+	_poll_sent_ms = Time.get_ticks_msec()
 	_http.request(BRIDGE_URL + "/state", _bridge_headers(), HTTPClient.METHOD_GET)
 
 func _on_http_completed(_result: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
 	if response_code == 401:
 		# Bridge restarted with a new token, or we never had one: re-read it.
 		_load_bridge_token()
-		status_text_bottom.text = "BRIDGE AUTH FAILED (TOKEN)"
-		status_indicator_top.text = "● AUTH ERROR ●"
-		status_indicator_top.modulate = Color(0.95, 0.6, 0.2)
+		_render_offline("AUTH")
 		return
 	if response_code != 200:
-		status_text_bottom.text = "AEGIS IS OFFLINE (START BRIDGE)"
-		status_indicator_top.text = "● SYSTEM OFFLINE ●"
-		status_indicator_top.modulate = Color(0.85, 0.2, 0.2)
-		status_indicator_left.text = "● SYSTEM OFFLINE"
-		status_indicator_left.modulate = Color(0.85, 0.2, 0.2)
+		_render_offline("OFFLINE")
 		return
-
-	status_indicator_top.text = "● SYSTEM ONLINE ●"
-	status_indicator_top.modulate = Color(0.2, 0.9, 0.4)
-	status_indicator_left.text = "● SYSTEM ONLINE"
-	status_indicator_left.modulate = Color(0.2, 0.9, 0.4)
 
 	var parsed = JSON.parse_string(body.get_string_from_utf8())
 	if typeof(parsed) != TYPE_DICTIONARY:
 		return
 
-	status = parsed.get("status", "ready")
-	emotion = parsed.get("emotion", "NEUTRAL")
-	trust_level_str = parsed.get("trust", "LOW")
+	var was_online := _bridge_online
+	_bridge_online = true
+	_bridge_latency_ms = Time.get_ticks_msec() - _poll_sent_ms
+
+	status = _s(parsed.get("status"), "ready")
+	emotion_tendency = _s(parsed.get("emotion_tendency"), _s(parsed.get("emotion"), "neutral").to_lower())
+	engine_intensity = float(parsed.get("emotion_intensity", 0.0))
+	trust_level_str = _s(parsed.get("trust"), "LOW")
 	trust_score = int(parsed.get("trust_score", 0))
-	active_user = parsed.get("user", "Guest")
+	active_user = _s(parsed.get("user"), "Guest")
+	var h = parsed.get("health", {})
+	_health = h if typeof(h) == TYPE_DICTIONARY else {}
+	var m = parsed.get("model", {})
+	_model = m if typeof(m) == TYPE_DICTIONARY else {}
+	var f = parsed.get("face", {})
+	if typeof(f) == TYPE_DICTIONARY:
+		face_expression = _s(f.get("expression"), "NEUTRAL")
 
-	var reply = parsed.get("reply", "")
-	if reply != "" and not _is_typewriting:
+	face.apply_bridge_state(parsed, is_listening)
+
+	# Captions: only replace when the reply actually changed, so "You: ..."
+	# stays visible until Aegis answers.
+	var reply := _s(parsed.get("reply"))
+	if reply != "" and reply != reply_text:
 		reply_text = reply
-		captions_label.text = reply_text
+		if not _is_typewriting and not is_listening:
+			captions_label.text = reply_text
 
-	_update_emotion_aesthetics()
+	_update_badges()
+	_render_health()
 
-	# Status text bottom
 	if is_listening or _is_typewriting:
 		return
 
@@ -683,11 +854,13 @@ func _on_http_completed(_result: int, response_code: int, _headers: PackedString
 		"transcribing":
 			status_text_bottom.text = "DECODING SPEECH..."
 		"listening":
-			status_text_bottom.text = "LISTENING... SPEAK NOW"
+			status_text_bottom.text = "LISTENING..."
 		"ready":
-			status_text_bottom.text = "AEGIS IS LISTENING"
+			status_text_bottom.text = "READY · TYPE OR PRESS THE MIC"
 		_:
 			status_text_bottom.text = "AEGIS " + status.to_upper()
+	if not was_online and reply_text != "":
+		captions_label.text = reply_text
 
 # ═══════════════════════════════════════════════════
 #  TEXT INPUT
@@ -702,66 +875,142 @@ func _send_user_message() -> void:
 	var text := input_line_edit.text.strip_edges()
 	if text.is_empty():
 		return
+	if is_listening:
+		_cancel_listening()
 	input_line_edit.clear()
 
 	captions_label.text = "You: " + text
-	status = "thinking"
 	status_text_bottom.text = "AEGIS IS THINKING..."
+	_post("/respond", {"text": text})
 
-	var payload := JSON.stringify({"text": text})
-	if _http_voice.get_http_client_status() == HTTPClient.STATUS_DISCONNECTED:
-		_pending_voice_request = "text_respond"
-		_http_voice.request(BRIDGE_URL + "/respond", _bridge_headers(true), HTTPClient.METHOD_POST, payload)
+func _post(path: String, payload: Dictionary) -> void:
+	_post_queue.append([path, JSON.stringify(payload)])
+	_flush_post_queue()
+
+func _flush_post_queue() -> void:
+	if _post_queue.is_empty() or _http_post.get_http_client_status() != HTTPClient.STATUS_DISCONNECTED:
+		return
+	var item: Array = _post_queue.pop_front()
+	var err := _http_post.request(BRIDGE_URL + item[0], _bridge_headers(true), HTTPClient.METHOD_POST, item[1])
+	if err != OK:
+		_post_queue.push_front(item)
+
+func _on_post_http_completed(_result: int, response_code: int, _headers: PackedStringArray, _body: PackedByteArray) -> void:
+	if response_code != 200:
+		captions_label.text = "Message not delivered (bridge returned %d). Is Aegis running?" % response_code
+		status_text_bottom.text = "MESSAGE FAILED"
+	_flush_post_queue()
+
+# ═══════════════════════════════════════════════════
+#  VOICE INPUT (MIC BUTTON, LEVEL METER, LIVE SPEECH TYPING)
+# ═══════════════════════════════════════════════════
+func _listen_client_free() -> bool:
+	return _http_listen.get_http_client_status() == HTTPClient.STATUS_DISCONNECTED and _pending_voice_request == ""
+
+func _mic_block_reason() -> String:
+	if not _bridge_online:
+		return "The Aegis bridge is offline"
+	var stt: Dictionary = _health.get("stt", {})
+	if str(stt.get("status", "")) == "UNAVAILABLE":
+		return "Microphone unavailable: " + str(stt.get("detail", ""))
+	if status == "speaking":
+		return "Wait for Aegis to finish speaking"
+	if status == "thinking":
+		return "Aegis is still answering"
+	if _is_typewriting:
+		return "Sending what you said..."
+	return ""
+
+func _update_mic_button() -> void:
+	if is_listening:
+		mic_btn.disabled = false
+		if _listen_phase == "transcribing":
+			mic_btn.modulate = Color(0.25, 0.85, 1.0)
+			mic_btn.tooltip_text = "Converting speech to text (click or Esc to cancel)"
+		else:
+			# Pulse with the measured input level; green once speech is detected.
+			var base := Color(0.3, 0.95, 0.55) if _speech_detected else Color(0.85, 0.35, 1.0)
+			var glow := 0.75 + 0.6 * _input_level + 0.1 * sin(_time * 6.0)
+			mic_btn.modulate = Color(base.r * glow, base.g * glow, base.b * glow)
+			mic_btn.tooltip_text = "Listening (click or Esc to cancel)"
+		return
+	var blocked := _mic_block_reason()
+	mic_btn.disabled = blocked != ""
+	mic_btn.modulate = Color(1, 1, 1, 0.35) if mic_btn.disabled else Color(1, 1, 1, 1)
+	mic_btn.tooltip_text = blocked if blocked != "" else "Speak to Aegis"
+
+func _update_listening_status_text() -> void:
+	if _speech_detected:
+		status_text_bottom.text = "HEARING YOU..."
+		captions_label.text = "🎤  Hearing you... pause when you're done."
 	else:
-		_http.request(BRIDGE_URL + "/respond", _bridge_headers(true), HTTPClient.METHOD_POST, payload)
+		var left := maxi(0, int(ceil(_listen_timeout - _listen_elapsed)))
+		status_text_bottom.text = "LISTENING · SPEAK NOW (%ds)" % left
+		captions_label.text = "🎤  Listening... speak now. (Esc to cancel)"
 
-# ═══════════════════════════════════════════════════
-#  VOICE INPUT (MIC BUTTON & LIVE SPEECH TYPING)
-# ═══════════════════════════════════════════════════
 func _on_mic_pressed() -> void:
 	if is_listening:
 		_cancel_listening()
-	else:
+	elif _mic_block_reason() == "":
 		_start_listening()
 
 func _start_listening() -> void:
-	if _http_voice.get_http_client_status() != HTTPClient.STATUS_DISCONNECTED:
+	if not _listen_client_free():
 		return
 
 	is_listening = true
+	_listen_phase = "starting"
 	_listen_poll_timer = 0.0
+	_listen_elapsed = 0.0
+	_speech_detected = false
+	_input_level_target = 0.0
+	_cancel_requested = false
 
-	captions_label.text = "🎤  Listening... speak now!"
-	status_text_bottom.text = "LISTENING... SPEAK NOW"
-	mic_btn.modulate = Color(0.85, 0.35, 1.0, 1.0)
+	captions_label.text = "🎤  Opening the microphone..."
+	status_text_bottom.text = "STARTING MICROPHONE..."
 
 	_pending_voice_request = "listen_start"
-	_http_voice.request(BRIDGE_URL + "/listen", _bridge_headers(), HTTPClient.METHOD_POST, "")
+	_http_listen.request(BRIDGE_URL + "/listen", _bridge_headers(), HTTPClient.METHOD_POST, "")
+
+func _reset_listening_ui() -> void:
+	is_listening = false
+	_listen_phase = "idle"
+	_input_level_target = 0.0
+	_speech_detected = false
 
 func _cancel_listening() -> void:
-	is_listening = false
-	mic_btn.modulate = Color(1.0, 1.0, 1.0, 1.0)
-	status_text_bottom.text = "AEGIS IS LISTENING"
+	_reset_listening_ui()
+	status_text_bottom.text = "VOICE INPUT CANCELLED"
 	captions_label.text = reply_text
 
-	if _http_voice.get_http_client_status() == HTTPClient.STATUS_DISCONNECTED:
-		_pending_voice_request = "listen_cancel"
-		_http_voice.request(BRIDGE_URL + "/listen_cancel", _bridge_headers(), HTTPClient.METHOD_POST, "")
+	if _listen_client_free():
+		_send_listen_cancel()
+	else:
+		_cancel_requested = true  # sent as soon as the in-flight request returns
+
+func _send_listen_cancel() -> void:
+	_cancel_requested = false
+	_pending_voice_request = "listen_cancel"
+	_http_listen.request(BRIDGE_URL + "/listen_cancel", _bridge_headers(), HTTPClient.METHOD_POST, "")
 
 func _poll_listen_status() -> void:
 	_pending_voice_request = "listen_poll"
-	_http_voice.request(BRIDGE_URL + "/listen_status", _bridge_headers(), HTTPClient.METHOD_GET)
+	_http_listen.request(BRIDGE_URL + "/listen_status", _bridge_headers(), HTTPClient.METHOD_GET)
 
-func _on_voice_http_completed(_result: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+func _on_listen_http_completed(_result: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
 	var req_type := _pending_voice_request
 	_pending_voice_request = ""
 
+	if _cancel_requested:
+		_send_listen_cancel()
+		return
+	# A response that arrives after the user cancelled must not act.
+	if not is_listening and req_type in ["listen_start", "listen_poll"]:
+		return
+
 	if response_code != 200:
 		if req_type in ["listen_start", "listen_poll"]:
-			is_listening = false
-			mic_btn.modulate = Color(1.0, 1.0, 1.0, 1.0)
-			captions_label.text = "Voice service unavailable. Use text input."
-			status_text_bottom.text = "AEGIS IS LISTENING"
+			_finish_listening_error("Voice service unavailable (bridge returned %d)." % response_code)
 		return
 
 	var parsed = JSON.parse_string(body.get_string_from_utf8())
@@ -770,42 +1019,75 @@ func _on_voice_http_completed(_result: int, response_code: int, _headers: Packed
 
 	match req_type:
 		"listen_start":
-			if not parsed.get("started", false):
-				captions_label.text = "Microphone busy. Try again."
-				is_listening = false
-				mic_btn.modulate = Color(1.0, 1.0, 1.0, 1.0)
+			if parsed.get("started", false):
+				_listen_phase = "listening"
+				_update_listening_status_text()
+			else:
+				_finish_listening_error(_refusal_message(_s(parsed.get("reason"))))
 
 		"listen_poll":
-			var listen_st: String = parsed.get("listen_status", "idle")
-			match listen_st:
-				"listening":
-					captions_label.text = "🎤  Listening... speak now!"
-					status_text_bottom.text = "LISTENING... SPEAK NOW"
-				"transcribing":
-					captions_label.text = "🎤  Converting speech to text..."
-					status_text_bottom.text = "DECODING SPEECH..."
-				"done":
-					var voice_text: String = parsed.get("text", "")
-					if voice_text.is_empty():
-						_finish_listening_error("No speech detected.")
-					else:
-						_start_speech_typewriter(voice_text)
-				"error":
-					var err_msg: String = parsed.get("error", "Speech not recognized")
-					_finish_listening_error(err_msg)
-				"idle":
-					is_listening = false
-					mic_btn.modulate = Color(1.0, 1.0, 1.0, 1.0)
+			_apply_listen_status(parsed)
 
-		"voice_respond", "text_respond", "listen_cancel":
-			pass
+func _apply_listen_status(data: Dictionary) -> void:
+	_input_level_target = maxf(float(data.get("input_level", 0.0)), float(data.get("input_peak", 0.0)))
+	_speech_detected = bool(data.get("speech_detected", false))
+	if data.get("elapsed_s") != null:
+		_listen_elapsed = float(data.get("elapsed_s"))
+	_listen_timeout = float(data.get("timeout_s", _listen_timeout))
+
+	match _s(data.get("listen_status"), "idle"):
+		"listening":
+			_listen_phase = "listening"
+			_update_listening_status_text()
+		"transcribing":
+			_listen_phase = "transcribing"
+			_input_level_target = 0.0
+			captions_label.text = "🎤  Converting speech to text..."
+			status_text_bottom.text = "DECODING SPEECH..."
+		"done":
+			var voice_text := _s(data.get("text"))
+			if voice_text.is_empty():
+				_finish_listening_error("No speech detected.")
+			else:
+				_start_speech_typewriter(voice_text)
+		"error":
+			_finish_listening_error(_listen_error_message(_s(data.get("error_kind")), _s(data.get("error"))))
+		"idle":
+			# Capture ended elsewhere (reset, another client's cancel).
+			_reset_listening_ui()
+			captions_label.text = reply_text
+
+func _refusal_message(reason: String) -> String:
+	match reason:
+		"aegis is speaking":
+			return "Aegis is still speaking — try again when it finishes."
+		"aegis is still answering":
+			return "Aegis is still answering — try again in a moment."
+		"already listening":
+			return "The microphone is already listening."
+		_:
+			return "Microphone busy. Try again."
+
+func _listen_error_message(kind: String, detail: String) -> String:
+	match kind:
+		"timeout":
+			return "I didn't hear anything — check that your mic isn't muted."
+		"no_speech":
+			return "I heard sound but couldn't make out words — try speaking closer to the mic."
+		"mic_unavailable":
+			return "Microphone unavailable: %s" % detail
+		"unavailable":
+			return "Speech recognition isn't installed (%s)." % detail
+		"service_error", "service_timeout":
+			return "Speech service problem: %s" % detail
+		_:
+			return detail if detail != "" else "Speech not recognized."
 
 # ═══════════════════════════════════════════════════
 #  LIVE SPEECH TYPING INTO INTERFACE
 # ═══════════════════════════════════════════════════
 func _start_speech_typewriter(voice_text: String) -> void:
-	is_listening = false
-	mic_btn.modulate = Color(1.0, 1.0, 1.0, 1.0)
+	_reset_listening_ui()
 
 	_typewriter_text = voice_text
 	_typewriter_index = 0
@@ -819,15 +1101,11 @@ func _start_speech_typewriter(voice_text: String) -> void:
 
 func _finish_speech_respond(voice_text: String) -> void:
 	captions_label.text = "🎤 You said: " + voice_text
-	status = "thinking"
+	input_line_edit.clear()
 	status_text_bottom.text = "AEGIS IS THINKING..."
-
-	var payload := JSON.stringify({"text": voice_text})
-	_pending_voice_request = "voice_respond"
-	_http_voice.request(BRIDGE_URL + "/voice_respond", _bridge_headers(true), HTTPClient.METHOD_POST, payload)
+	_post("/voice_respond", {"text": voice_text})
 
 func _finish_listening_error(error_msg: String) -> void:
-	is_listening = false
-	mic_btn.modulate = Color(1.0, 1.0, 1.0, 1.0)
-	captions_label.text = "🎤 " + error_msg + " Try again or type your message."
-	status_text_bottom.text = "AEGIS IS LISTENING"
+	_reset_listening_ui()
+	captions_label.text = "🎤 " + error_msg + " You can also type your message."
+	status_text_bottom.text = "VOICE INPUT FAILED"

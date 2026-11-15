@@ -1,100 +1,79 @@
 extends Node
 class_name AegisSpeakingController
 
-const MOUTH_STATES := [
-	"CLOSED",
-	"SLIGHTLY_OPEN",
-	"OPEN",
-	"WIDE_OPEN"
-]
+## Owns the mouth line. Draws the emotional mouth shape handed over by the
+## ExpressionController, and while speaking layers a syllable-like opening on
+## top of it, so a happy face still smiles as it talks.
+##
+## Speech output (pyttsx3) does not expose its audio, so the opening is a
+## plausible rhythm rather than real lip-sync; it runs only while the bridge
+## reports that Aegis is actually speaking.
 
 @export var speaking := false
-@export var speech_rate := 4.0  # cycles per second
+@export var speech_rate := 4.5  ## syllables per second
+@export var max_opening := 11.0  ## pixels the lower lip drops at full opening
 
 @onready var mouth_line: Line2D = $"../GestureRig/FaceRig/Mouth/MouthLine"
 
 var _ready_to_apply := false
-var _mouth_base_points: PackedVector2Array
-var _speaking_tween: Tween
-var _current_mouth_shape: PackedVector2Array = PackedVector2Array([-18, 0, 0, 6, 18, 0])  # neutral default
+var _emotional_shape := PackedVector2Array([Vector2(-18, 0), Vector2(0, 6), Vector2(18, 0)])
+var _opening := 0.0         # drawn opening, 0..1
+var _target_opening := 0.0  # opening of the current syllable
+var _syllable_timer := 0.0
+var _rng := RandomNumberGenerator.new()
 
-# Mouth shape definitions (relative to base position)
-# Each state: [left, control, right] points for the mouth curve
-static var MOUTH_SHAPES := {
-	"CLOSED": PackedVector2Array([-18, 0, 0, 0, 18, 0]),
-	"SLIGHTLY_OPEN": PackedVector2Array([-16, 0, 0, 4, 16, 0]),
-	"OPEN": PackedVector2Array([-14, 0, 0, 10, 14, 0]),
-	"WIDE_OPEN": PackedVector2Array([-12, 0, 0, 16, 12, 0]),
-}
 
 func _ready() -> void:
-	_mouth_base_points = mouth_line.points.duplicate()
+	_rng.randomize()
 	_ready_to_apply = true
+	_draw()
+
+
+func _process(delta: float) -> void:
+	if not _ready_to_apply:
+		return
+	if speaking:
+		_syllable_timer -= delta
+		if _syllable_timer <= 0.0:
+			# Vary syllable length and openness; occasionally a short pause.
+			_syllable_timer = (1.0 / speech_rate) * _rng.randf_range(0.6, 1.4)
+			_target_opening = 0.0 if _rng.randf() < 0.15 else _rng.randf_range(0.35, 1.0)
+	else:
+		_target_opening = 0.0
+	var weight := 1.0 - exp(-18.0 * delta)
+	var previous := _opening
+	_opening = lerpf(_opening, _target_opening, weight)
+	if speaking or absf(_opening - previous) > 0.0005 or _opening > 0.001:
+		_draw()
+
 
 func start_speaking() -> void:
 	if speaking:
 		return
 	speaking = true
-	_cycle_mouth()
+	_syllable_timer = 0.0
+
 
 func stop_speaking() -> void:
-	speaking = false
-	_stop_cycle()
-	_restore_emotional_mouth()
+	speaking = false  # the mouth eases closed in _process
 
+
+## Called by the ExpressionController whenever the emotional pose changes.
 func set_emotional_mouth_shape(points: PackedVector2Array) -> void:
-	"""Called by ExpressionController to update the emotional base shape."""
-	_current_mouth_shape = points.duplicate()
-	if not speaking and _ready_to_apply:
-		_apply_mouth_shape(_current_mouth_shape)
-
-func _cycle_mouth() -> void:
-	if not speaking or not _ready_to_apply:
-		return
-	
-	_stop_cycle()
-	_speaking_tween = create_tween()
-	_speaking_tween.set_parallel(false)
-	_speaking_tween.set_loops()
-	
-	# Pick a random sequence of mouth states for natural variation
-	var states = MOUTH_STATES.duplicate()
-	states.shuffle()
-	
-	for state in states:
-		var target_shape = _blend_with_emotion(MOUTH_SHAPES[state])
-		var duration = 1.0 / speech_rate / states.size()
-		_speaking_tween.tween_callback(_apply_mouth_shape.bind(target_shape))
-		_speaking_tween.tween_interval(duration)
-	
-	# Loop by restarting
-	_speaking_tween.finished.connect(_cycle_mouth.bind())
-
-func _stop_cycle() -> void:
-	if _speaking_tween != null and _speaking_tween.is_valid():
-		_speaking_tween.kill()
-		_speaking_tween = null
-
-func _apply_mouth_shape(shape: PackedVector2Array) -> void:
-	if not _ready_to_apply:
-		return
-	mouth_line.points = shape
-
-func _blend_with_emotion(speaking_shape: PackedVector2Array) -> PackedVector2Array:
-	"""Blend speaking shape with current emotional mouth shape."""
-	if _current_mouth_shape.size() != speaking_shape.size():
-		return speaking_shape
-	
-	var result = PackedVector2Array()
-	for i in _current_mouth_shape.size():
-		# Blend: emotional shape provides base, speaking adds vertical opening
-		var emotional_y = _current_mouth_shape[i].y
-		var speaking_y = speaking_shape[i].y
-		# Use speaking vertical opening but keep emotional horizontal shape
-		var base_x = _current_mouth_shape[i].x
-		result.append(Vector2(base_x, speaking_y))
-	return result
-
-func _restore_emotional_mouth() -> void:
+	_emotional_shape = points.duplicate()
 	if _ready_to_apply:
-		_apply_mouth_shape(_current_mouth_shape)
+		_draw()
+
+
+func _draw() -> void:
+	if _emotional_shape.size() != 3:
+		mouth_line.points = _emotional_shape
+		return
+	# Corners pull in slightly and the centre drops as the mouth opens.
+	var squeeze := 3.0 * _opening
+	var drop := max_opening * _opening
+	mouth_line.points = PackedVector2Array([
+		_emotional_shape[0] + Vector2(squeeze, 0),
+		_emotional_shape[1] + Vector2(0, drop),
+		_emotional_shape[2] - Vector2(squeeze, 0),
+	])
