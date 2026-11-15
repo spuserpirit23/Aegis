@@ -9,7 +9,8 @@ description = "Aegis: an embodied, bilingual (Hindi/English) assistant framework
 readme = "readme.md"
 requires-python = ">=3.10"
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 5 - Production/Stable",
+    "License :: Other/Proprietary License",
     "Intended Audience :: Developers",
     "Programming Language :: Python :: 3",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",

@@ -12,8 +12,8 @@ This module stays import-light (no submodules are imported here), so reading
 the version never loads the cognitive core.
 """
 
-__version__ = "0.5.0"
-RELEASE_NAME = "Developer Preview"
+__version__ = "1.0.0"
+RELEASE_NAME = "Initial Release"
 
 # Each public surface is versioned on its own (MAJOR.MINOR). A plugin, device
 # or provider targets one of these; see docs/versioning.md for the rules.

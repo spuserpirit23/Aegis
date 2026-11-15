@@ -3,9 +3,9 @@
 One section per release that requires action. Read the sections between
 your current version and the new one, oldest first.
 
-## Prototype → 0.5.0 (Developer Preview)
+## Prototype → 1.0.0
 
-This applies if you ran Aegis from the repository before 0.5.0: the version
+This applies if you ran Aegis from the repository before 1.0.0: the version
 with `run.bat`, `requirements.txt` and `providers/gemini.py`. Your data and
 `.env` carry over; a few commands and code paths changed.
 
@@ -24,7 +24,7 @@ with `run.bat`, `requirements.txt` and `providers/gemini.py`. Your data and
 
 ### What happens to your data
 
-- **`memory.json`** is upgraded in place the first time 0.5.0 loads it:
+- **`memory.json`** is upgraded in place the first time 1.0.0 loads it:
   `"schema_version": 1` is added, and nothing else changes. Profiles, facts,
   identities and PIN credentials are kept.
 - If you go back to the prototype afterwards, it ignores the new field.
@@ -55,7 +55,7 @@ Prefer the public namespace from now on: `aegis.plugins`, `aegis.hardware`,
 | `main.build_planner()` | `main.build_planner(embodiment=None, memory_path="memory.json")` |
 | `aegis_bridge.TOOLS` for the tool list | `planner.tools` (built-in tools plus plugin skills) |
 | `main._find_godot()` | `hal.ui.find_godot()`. The old name still works for now |
-| `brain.mind_loader.load_mind()` | Deprecated: use `brain.mind.Mind().as_prompt()`. Removed in 0.6.0 |
+| `brain.mind_loader.load_mind()` | Deprecated: use `brain.mind.Mind().as_prompt()`. Removed in 1.1.0 |
 | `Mind.as_prompt(trust, emotion)` | Unchanged; an optional `embodiment=` text was added |
 | Adding a skill in `skills/` + `planner.TOOLS` + `permission.py` | Write a plugin with a `SkillSpec` ([guide](plugins.md)); nothing in the core changes |
 

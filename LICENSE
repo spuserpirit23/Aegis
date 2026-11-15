@@ -1,0 +1,27 @@
+Aegis — Proprietary Software License
+
+Copyright (c) 2026 Arpan. All rights reserved.
+
+This software and its associated files, including source code, documentation,
+configuration, models configuration, user interface assets and examples
+(together, the "Software"), are the proprietary property of the copyright
+holder.
+
+No license is granted to use, copy, modify, merge, publish, distribute,
+sublicense, sell or create derivative works of the Software, in whole or in
+part, except under a separate written license agreement signed by the
+copyright holder. Access to the Software, such as through a repository or a
+download, does not grant any such rights.
+
+Third-party components used by or distributed with the Software (for example
+Python packages, language models and data files) remain under their own
+licenses. Those licenses govern those components and are not changed by this
+notice.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR ITS USE.
+
+For licensing inquiries, contact the copyright holder.

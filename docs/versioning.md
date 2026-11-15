@@ -12,15 +12,15 @@ read by `pyproject.toml`, `aegis --version`, `aegis doctor`, `GET /version` and
 the release check. It follows [Semantic Versioning](https://semver.org) in
 PEP 440 spelling:
 
-| Change | Before 1.0 (now) | From 1.0 |
-|---|---|---|
-| Breaking change to a **stable** API | Minor bump (0.5 → 0.6), after one release of deprecation | Major bump (1.x → 2.0) |
-| New feature, compatible | Minor bump | Minor bump |
-| Bug fix only | Patch bump (0.5.0 → 0.5.1) | Patch bump |
-| Pre-release | `0.6.0a1`, `0.6.0b1`, `0.6.0rc1` | same |
+| Change | Version bump |
+|---|---|
+| Breaking change to a **stable** API (after deprecation) | Major (1.x → 2.0) |
+| New feature, compatible | Minor (1.0 → 1.1) |
+| Bug fix only | Patch (1.0.0 → 1.0.1) |
+| Pre-release | `1.1.0a1`, `1.1.0b1`, `1.1.0rc1` |
 
-Before 1.0, minor versions may contain breaking changes, but only after the
-deprecation period below, and never to an API that keeps its major API version.
+Since 1.0.0, breaking changes to stable APIs only come with a new major
+version, after the deprecation period below.
 
 ## What is public
 
@@ -76,15 +76,16 @@ Nothing public disappears without warning:
    replacement and the release that will remove it. The code keeps working
    and emits a `DeprecationWarning`, logged once, through
    `core.deprecation.deprecated(since=..., removal=..., alternative=...)`.
-2. **Wait.** It stays at least one minor release. Before 1.0 that's at least
-   the next minor (deprecated in 0.5 → removed in 0.6 at the earliest).
+2. **Wait.** A stable public name stays until the next major version. An
+   internal name stays at least one minor release (deprecated in 1.0 →
+   removed in 1.1 at the earliest).
 3. **Remove.** The changelog lists it under **Removed**, with a migration note.
 
 Run your tests with `python -W error::DeprecationWarning -m pytest` to find
 uses early.
 
-Currently deprecated: `brain.mind_loader.load_mind()` (since 0.5.0, removal
-0.6.0, use `brain.mind.Mind().as_prompt()`).
+Currently deprecated: `brain.mind_loader.load_mind()` (internal; since 1.0.0,
+removal 1.1.0, use `brain.mind.Mind().as_prompt()`).
 
 ## Backward compatibility of data and configuration
 
@@ -97,13 +98,14 @@ Currently deprecated: `brain.mind_loader.load_mind()` (since 0.5.0, removal
 | Bridge | Fields are only added. A breaking change would introduce `/v2/` paths alongside v1. |
 | Audit log (`logs/audit.jsonl`) | One JSON object per line. Fields are added, not renamed. |
 
-## What "Developer Preview" means
+## What 1.0 promises, and what it doesn't
 
-0.5.0 is the first release meant for other developers. The APIs above are
-stable, under the rules on this page. Two other expectations:
+1.0.0 is the first stable release. The public APIs above follow the rules on
+this page until 2.0. Two expectations remain:
 
 - **The internals will still move:** for example, the Planner's Gemini tool
   loop moves out of the Planner, and internal packages move under `aegis/`.
+  Code that imports only `aegis.*` is unaffected.
 - **Support is limited:** it's tested on Windows with Python 3.11; Linux,
   macOS and the Raspberry Pi installers exist but have had less testing. See
   the changelog's known limits.

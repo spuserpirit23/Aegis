@@ -94,7 +94,7 @@ def test_deprecated_function_warns_with_removal_version():
     from core import deprecation
     from brain.mind_loader import load_mind
     deprecation._warned.discard("brain.mind_loader.load_mind")
-    with pytest.warns(DeprecationWarning, match=r"since Aegis 0\.5\.0 and will be removed in 0\.6\.0"):
+    with pytest.warns(DeprecationWarning, match=r"since Aegis 1\.0\.0 and will be removed in 1\.1\.0"):
         assert load_mind() == ""
     assert load_mind.__deprecated__["alternative"].startswith("brain.mind.Mind")
 

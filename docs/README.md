@@ -17,7 +17,7 @@ You extend it without editing its core:
 
 ## What is stable, and what is not
 
-Aegis 0.5.0 is the **Developer Preview**. Import extension APIs from the public
+Aegis 1.0.0 is the first stable release. Import extension APIs from the public
 `aegis` namespace (`aegis.plugins`, `aegis.hardware`, `aegis.models`,
 `aegis.config`); they are versioned and follow the
 [stability and deprecation rules](versioning.md): additive changes only
@@ -40,7 +40,7 @@ shared error hierarchy) are **not implemented yet**; the reference marks them.
 10. [Troubleshooting](troubleshooting.md): symptoms, causes and fixes
 11. [Versioning and compatibility](versioning.md): semver, what's public, deprecation, data compatibility
 12. [Release workflow](releasing.md): how a release is checked, tagged and published
-13. [Migration guides](migration.md): upgrading between versions (prototype → 0.5.0)
+13. [Migration guides](migration.md): upgrading between versions (prototype → 1.0.0)
 
 What changed in each release: [CHANGELOG.md](../CHANGELOG.md).
 

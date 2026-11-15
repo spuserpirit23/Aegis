@@ -68,7 +68,7 @@ git push origin main vX.Y.Z
 Create the release on your Git host from the tag, and paste the version's
 changelog entry as the release notes.
 
-Distribution in the preview phase: Aegis runs from its source tree
+Distribution: Aegis runs from its source tree
 (`memory.json`, `models/`, `logs/` and `mind/` live there), so a release is
 the **tagged source**, installed with `install.bat` / `install.sh`
 (`pip install -e .`). The wheel built by the check verifies packaging only.
@@ -79,7 +79,7 @@ and UI files Aegis needs at runtime.
 
 - `[Unreleased]` is empty and ready.
 - If the next release will be a pre-release, set `__version__` to the next
-  development version, for example `0.6.0a1`.
+  development version, for example `1.1.0a1`.
 - Open issues for anything the release deferred.
 
 ## Hotfixes

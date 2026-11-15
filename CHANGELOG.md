@@ -10,15 +10,17 @@ plus the **API versions** it ships.
 
 Nothing yet.
 
-## [0.5.0] - Developer Preview (not yet tagged)
+## [1.0.0] - 2026-11-16
 
 The first release of Aegis as a framework: installable, configurable and
-extensible without editing its core. Upgrading from the prototype:
+extensible without editing its core. Aegis is proprietary software
+(see [LICENSE](LICENSE)); use requires a license from the copyright holder. Upgrading from the prototype:
 [docs/migration.md](docs/migration.md).
 
 API versions: plugins 1.0, hardware 1.0, models 1.0, config 1.0, bridge 1.
 
 ### Added
+- **Proprietary license** (`LICENSE`): all rights reserved.
 - **Public `aegis` namespace** (`aegis.plugins`, `aegis.hardware`, `aegis.models`,
   `aegis.config`) with per-surface API versions in `aegis.API_VERSIONS`.
 - **Multi-SLM runtime** (`generation/models/`):
@@ -84,7 +86,7 @@ API versions: plugins 1.0, hardware 1.0, models 1.0, config 1.0, bridge 1.
 
 ### Deprecated
 - `brain.mind_loader.load_mind()`: it loaded `mind/*.md` files that no longer
-  exist. Use `brain.mind.Mind().as_prompt()`. It will be removed in 0.6.0.
+  exist. Use `brain.mind.Mind().as_prompt()`. It will be removed in 1.1.0.
 
 ### Removed
 - `providers/` (the old Gemini wrapper), superseded by the generation chain.
@@ -114,7 +116,7 @@ API versions: plugins 1.0, hardware 1.0, models 1.0, config 1.0, bridge 1.
 
 ## Prototype history (unversioned)
 
-Before 0.5.0, Aegis was developed without versions. Milestones from the git history:
+Before 1.0.0, Aegis was developed without versions. Milestones from the git history:
 
 - Identity and security: verified identities (PIN), claimed vs. guest tiers,
   protected profiles, the audit log, a bearer-token bridge.

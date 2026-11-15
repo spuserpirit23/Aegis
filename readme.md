@@ -1,10 +1,10 @@
 # 🛡️ Aegis
 
-### An open-source cognitive framework for embodied AI.
+### A cognitive framework for embodied AI.
 
 > **Give an AI a mind before you give it a body.**
 
-Aegis is an experimental open-source framework for building AI agents that can develop a **persistent identity, personality, memory, emotions, relationships, and eventually interact with the physical world.**
+Aegis is a framework for building AI agents that can develop a **persistent identity, personality, memory, emotions, relationships, and eventually interact with the physical world.**
 
 The first embodiment of Aegis is a six-wheel rover — but the framework is designed to be **hardware-independent**.
 
@@ -727,29 +727,20 @@ If your local `memory.json` holds users created by mistake (for example from an 
 .venv/Scripts/python -m brain.memory --drop <user-key> [<user-key> ...] [--dry-run]
 ```
 
-> ⚠️ Aegis is experimental software. APIs, architecture, and project structure may change frequently.
+> Aegis 1.0 is the first stable release: the public APIs in `aegis.*` follow
+> [semantic versioning](docs/versioning.md). Internal modules may still change.
 
 ---
 
-# 🤝 Contributing
+# 🤝 Licensing and extensions
 
-Aegis is being built as an open-source project.
+Aegis is proprietary software. Using, copying or distributing it requires a
+license from the copyright holder; see [LICENSE](LICENSE).
 
-Contributions are welcome — especially around:
-
-* Cognitive architecture
-* Emotion systems
-* Memory
-* Identity
-* Robotics
-* Computer vision
-* Voice
-* Hardware abstraction
-* Plugins
-* Safety
-* Research
-
-A good contribution should ideally keep the architecture modular and avoid tightly coupling cognition to a specific hardware platform.
+Licensed developers extend Aegis without changing its core: plugins and
+skills, embodiments and devices, and model providers (see [docs/](docs/README.md)).
+Extensions should keep the architecture modular and avoid tying cognition to a
+specific hardware platform.
 
 ---
 
@@ -805,7 +796,7 @@ Give it different bodies.
 
 # ⭐ Aegis
 
-**An open-source experiment in giving AI a persistent mind — and eventually, a body.**
+**Giving AI a persistent mind — and eventually, a body.**
 
 > *The body is hardware.*
 >
@@ -819,5 +810,8 @@ Give it different bodies.
 
 ## 📜 License
 
-This project is currently under active development.
-License information will be added as the project matures.
+Copyright (c) 2026 Arpan. All rights reserved.
+
+Aegis is proprietary software, licensed only under a separate written
+agreement with the copyright holder. See [LICENSE](LICENSE). Third-party
+components keep their own licenses.
